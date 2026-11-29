@@ -56,10 +56,10 @@
   </div>
 
   <main>
-    <section class="lib-section hidden" id="flat-section"><div id="flat-results" class="library"></div></section>
+    <section class="lib-section hidden" id="flat-section"><div class="lib-head hidden" id="results-head"><h2>Results</h2><button type="button" id="results-clear" class="btn ghost">Clear</button></div><div id="flat-results" class="library"></div></section>
     <section class="lib-section hidden" id="inprogress-section"><div class="lib-head"><h2>In Progress</h2></div><div id="inprogress" class="library"></div></section>
     <section class="lib-section hidden" id="journals-section"><div class="lib-head"><h2>Journals</h2><button type="button" id="journal-new" class="btn ghost">New journal</button></div><div id="journals" class="library"></div></section>
-    <section class="lib-section" id="library-section"><div id="library" class="library"></div></section>
+    <section class="lib-section" id="library-section"><div id="library"></div></section>
     <section class="lib-section hidden" id="finished-section"><div class="lib-head"><h2>Complete</h2></div><div id="finished" class="library"></div></section>
   </main>
 
@@ -75,6 +75,10 @@
         <div class="drawer-field">
           <span class="drawer-label">Layout</span>
           <button type="button" id="view-toggle" class="btn view-toggle" aria-label="Toggle layout between cover and table">Cover</button>
+          <div class="seg seg-wrap" id="shelves-toggle" role="group" aria-label="Shelves">
+            <button type="button" data-shelves="open">Open Shelves</button>
+            <button type="button" data-shelves="folding">Folding Shelves</button>
+          </div>
         </div>
         <div class="drawer-field">
           <span class="drawer-label">Sort</span>
@@ -91,8 +95,8 @@
           <select id="filter-author"></select>
         </div>
         <div class="drawer-field">
-          <label for="filter-group">Series / folder</label>
-          <select id="filter-group"></select>
+          <label for="filter-series">Series</label>
+          <select id="filter-series"></select>
         </div>
         <button type="button" id="clear-filters" class="btn ghost">Clear search &amp; filters</button>
         <div class="drawer-divider"></div>
@@ -126,6 +130,8 @@
       </div>
       <div class="modal-body book-actions-body">
         <button type="button" id="book-action-reset" class="btn">Reset progress</button>
+        <button type="button" id="book-action-edit" class="btn">Edit Details</button>
+        <div id="book-edit-panel" class="hidden"></div>
         <button type="button" id="book-action-club" class="btn hidden"></button>
         <div id="book-club-panel" class="book-club-panel hidden"></div>
         <button type="button" id="book-action-delete" class="btn primary">Delete book</button>

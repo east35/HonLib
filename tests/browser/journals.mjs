@@ -56,7 +56,7 @@ async function shelvesInEveryLayout(page, name) {
   assert.equal(await page.locator("#journals .journal-card").count(), 0, `${name}: table layout still shows journal covers`);
   const onShelf = page.locator('#library .book-group[data-group="Wayfarers"] .journal-row');
   assert.equal(await onShelf.count(), 1, `${name}: journal is missing from its shelf in the table layout`);
-  assert.equal(await page.locator('#library .book-group[data-group="Library"] .journal-row').count(), 0, `${name}: journal appeared on a shelf it does not belong to`);
+  assert.equal(await page.locator('#library .book-group[data-group="Standalone"] .journal-row').count(), 0, `${name}: journal appeared on a shelf it does not belong to`);
   await onShelf.click();
   assert.equal(await page.locator("#journal-title").textContent(), "My First Journal", `${name}: a journal's table row does not open it`);
   await page.locator("#journal-back").click();
@@ -86,7 +86,7 @@ async function filing(page, name) {
   await page.locator("[data-ps-close]").click();
   await closeBook(page);
   assert.deepEqual(await shelf(page), [["My First Journal", "1 passage"]], `${name}: first journal is not on the home shelf`);
-  // Its only source is a book in the Wayfarers folder, so it sits on that shelf too.
+  // Its only source is a book in the Wayfarers series, so it sits on that shelf too.
   assert.equal(
     await page.locator('#library .book-group[data-group="Wayfarers"] .journal-card').count(), 1,
     `${name}: journal is not on the shelf its sources belong to`,
@@ -103,7 +103,7 @@ async function filing(page, name) {
   await waitForJournal((s) => s.passages.length === 2 && s.passages.some((p) => p.journals.length === 0), "the unfiled passage");
   assert.deepEqual(
     await page.locator("#passage-sheet [data-scope]").allTextContents(),
-    ["This book", "Series: Wayfarers", "Author: Ann Author"],
+    ["This book", "Series: Wayfarers", "Author: Author, Ann"],
     `${name}: filing scopes changed`,
   );
   await page.locator('#passage-sheet [data-scope="series"]').click();
@@ -159,7 +159,7 @@ async function unfiledTray(page, name) {
   await highlight(page, "#one-p0", 17, 60);
   assert.deepEqual(
     await page.locator("#passage-sheet [data-scope]").allTextContents(),
-    ["This book", "Author: HonLib Test Suite"],
+    ["This book", "Author: Suite, HonLib Test"],
     `${name}: a book with no series offered one`,
   );
   await page.locator("#passage-sheet [data-file-skip]").click();
@@ -349,7 +349,7 @@ async function journalView(page, name, series) {
   assert.equal(exported.status, 200);
   const markdown = await exported.text();
   assert.ok(markdown.startsWith("# Wayfarers\n"), `${name}: export is not titled with the journal`);
-  for (const expected of ["## First Volume — Ann Author", "## Second Volume — Ann Author", "## Removed Book — Ann Author", "> A line from a book that was later removed.", "**Note:** Written in the journal.", "Pink highlight, Double underline", "Status: Book missing"]) {
+  for (const expected of ["## First Volume — Author, Ann", "## Second Volume — Author, Ann", "## Removed Book — Ann Author", "> A line from a book that was later removed.", "**Note:** Written in the journal.", "Pink highlight, Double underline", "Status: Book missing"]) {
     assert.ok(markdown.includes(expected), `${name}: export is missing "${expected}"`);
   }
   await closeDrawer.click();

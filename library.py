@@ -12,9 +12,11 @@ from pathlib import Path
 
 import ebooklib
 from ebooklib import epub
+from lxml import etree
 from functools import lru_cache
 
 
+KEY_META = "honlib:key"
 _IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif"}
 _IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
 _CACHE_TTL = 600
@@ -38,8 +40,13 @@ def book_key_for(meta):
     identifier = " ".join(str(meta.get("identifier") or "").split())
     if identifier:
         return f"id:{identifier}"
+    # A book with no identifier that HonLib has since edited keeps the key it
+    # had, or its passages would lose it.
+    if meta.get("kept_key"):
+        return meta["kept_key"]
     part = lambda value: " ".join(str(value or "").split()).casefold()
-    return f"ta:{part(meta.get('title'))}|{part(meta.get('author'))}"
+    # The name as the file has it, not as HonLib shows it.
+    return f"ta:{part(meta.get('title'))}|{part(meta.get('raw_author') or meta.get('author'))}"
 
 
 def _safe_relpath(root, path):
@@ -75,35 +82,90 @@ def _first_meta(book, name):
     return None
 
 
-def _meta_property(book, prop):
-    # ebooklib raises KeyError(None) when the book has no custom-namespace
-    # metadata at all, so guard it — otherwise it aborts the whole parse.
-    try:
-        items = book.get_metadata(None, prop)
-    except Exception:
-        items = []
-    for item in items:
-        if item and item[0]:
-            return str(item[0]).strip()
-        if len(item) > 1 and item[1] and item[1].get("content"):
-            return str(item[1]["content"]).strip()
-    return None
+def _local(tag):
+    return tag.rsplit("}", 1)[-1] if isinstance(tag, str) else ""
 
 
-def _calibre_meta(book, name):
-    direct = _meta_property(book, f"calibre:{name}")
-    if direct:
-        return direct
-    try:
-        items = book.get_metadata("calibre", name)
-    except Exception:
-        items = []
-    for item in items:
-        if item and item[0]:
-            return str(item[0]).strip()
-        if len(item) > 1 and item[1] and item[1].get("content"):
-            return str(item[1]["content"]).strip()
-    return None
+def _series_from_opf(root):
+    """(series, index) from a package document, or (None, None).
+
+    Read from the XML rather than through ebooklib, which only sees a calibre
+    <meta> in the OPF namespace and never sees EPUB 3's belongs-to-collection.
+    """
+    metas = [el for el in root.iter() if _local(el.tag) == "meta"]
+
+    def calibre(name):
+        for el in metas:
+            if name in (el.get("name"), el.get("property")):
+                value = " ".join((el.get("content") or el.text or "").split())
+                if value:
+                    return value
+        return None
+
+    series = calibre("calibre:series")
+    if series:
+        return series, calibre("calibre:series_index")
+    refined = {}
+    for el in metas:
+        if el.get("refines"):
+            refined.setdefault(el.get("refines").lstrip("#"), {})[el.get("property")] = (el.text or "").strip()
+    found = []
+    for el in metas:
+        name = " ".join((el.text or "").split())
+        if el.get("property") == "belongs-to-collection" and name:
+            details = refined.get(el.get("id"), {}) if el.get("id") else {}
+            found.append((details.get("collection-type") != "series", name, details.get("group-position")))
+    if not found:
+        return None, None
+    _, series, index = min(found, key=lambda item: item[0])
+    return series, index or calibre("calibre:series_index")
+
+
+# ---- Author names ----------------------------------------------------------
+# Authors are always "Last, First". static/journal-store.js compares names the
+# same way (authorKey); keep the two in step.
+
+_NAME_PARTICLES = {"da", "de", "del", "della", "den", "der", "di", "du", "la", "le", "ten", "ter", "van", "von"}
+_NAME_SUFFIX = re.compile(r"^(?:jr|sr|ii|iii|iv)\.?$", re.IGNORECASE)
+_NOT_A_PERSON = re.compile(
+    r"\b(?:unknown|anonymous|various|editors?|books|press|publishing|publishers|inc|ltd|llc|team|staff|studios?|magazine)\b",
+    re.IGNORECASE)
+
+
+def _one_author(name):
+    # "J.R.R. Tolkien" and "J. R. R. Tolkien" are the same person.
+    name = re.sub(r"\b([A-Z])\.(?=[A-Z])", r"\1. ", name)
+    if "," in name:
+        parts = [part.strip() for part in name.split(",") if part.strip()]
+        if len(parts) == 2 and _NAME_SUFFIX.match(parts[1]):
+            return f"{_one_author(parts[0])}, {parts[1]}"
+        return ", ".join(parts)
+    words = name.split()
+    if len(words) < 2:
+        return name
+    suffix = f", {words.pop()}" if len(words) > 2 and _NAME_SUFFIX.match(words[-1]) else ""
+    last = len(words) - 1
+    while last > 1 and words[last - 1].lower() in _NAME_PARTICLES:
+        last -= 1
+    return f"{' '.join(words[last:])}, {' '.join(words[:last])}{suffix}"
+
+
+def author_list(value):
+    value = " ".join(str(value or "").split()).strip(" ;")
+    if not value:
+        return []
+    if _NOT_A_PERSON.search(value):
+        return [value]
+    return [_one_author(part.strip()) for part in re.split(r";|\s&\s|\sand\s", value) if part.strip()]
+
+
+def author_name(value):
+    return " & ".join(author_list(value))
+
+
+def author_key(value):
+    """Identity of an author however the name is ordered or punctuated."""
+    return re.sub(r"[\W_]+", " ", author_name(value)).strip().casefold()
 
 
 def _cover_item(book):
@@ -179,8 +241,6 @@ def read_book_metadata(path):
         book = epub.read_epub(str(path), options={"ignore_ncx": True})
         title = _first_meta(book, "title") or title
         author = _first_meta(book, "creator") or author
-        series = _calibre_meta(book, "series") or _meta_property(book, "belongs-to-collection")
-        series_index = _calibre_meta(book, "series_index")
         genre = _first_meta(book, "subject")
         item = _cover_item(book)
         if item is not None:
@@ -194,8 +254,21 @@ def read_book_metadata(path):
             has_cover = True
         except Exception:
             pass
+    kept_key = None
+    try:
+        with zipfile.ZipFile(path) as zf:
+            opf = ET.fromstring(zf.read(_opf_path(zf)))
+        series, series_index = _series_from_opf(opf)
+        kept_key = next((el.get("content") for el in opf.iter()
+                         if _local(el.tag) == "meta" and el.get("name") == KEY_META), None)
+    except Exception:
+        pass
+    if series and not series_index:
+        # Filed by HonLib as "03 - Title.epub".
+        numbered = re.match(r"^(\d+(?:\.\d+)?) - ", path.name)
+        series_index = numbered.group(1) if numbered else None
     identifier = _unique_identifier(path)
-    return {"title": title, "author": author, "series": series, "series_index": series_index, "genre": genre, "identifier": identifier, "club_id": read_club_id(path), "cover_mime": cover_mime, "has_cover": has_cover}
+    return {"title": title, "author": author_name(author), "raw_author": author, "kept_key": kept_key, "series": series, "series_index": series_index, "genre": genre, "identifier": identifier, "club_id": read_club_id(path), "cover_mime": cover_mime, "has_cover": has_cover}
 
 
 def read_cover(path):
@@ -311,6 +384,7 @@ def _scan_library_uncached(root):
             "group": parent,
             "title": meta["title"],
             "author": meta["author"],
+            "authors": author_list(meta["author"]),
             "series": meta["series"],
             "series_index": meta["series_index"],
             "genre": meta["genre"],
@@ -389,31 +463,6 @@ def _opf_path(zf):
     return el.get("full-path")
 
 
-def _first_child(parent, tag):
-    found = parent.find(tag)
-    if found is not None:
-        return found
-    return ET.SubElement(parent, tag)
-
-
-def _set_text(metadata, tag, value, attrs=None):
-    attrs = attrs or {}
-    el = metadata.find(tag)
-    if el is None:
-        el = ET.SubElement(metadata, tag, attrs)
-    else:
-        el.attrib.clear()
-        el.attrib.update(attrs)
-    el.text = value
-
-
-def _remove_calibre_meta(metadata):
-    for child in list(metadata):
-        name = child.get("name")
-        if name in {"calibre:series", "calibre:series_index"}:
-            metadata.remove(child)
-
-
 def _opf_dir(opf_name):
     parent = posixpath.dirname(opf_name)
     return f"{parent}/" if parent else ""
@@ -470,26 +519,59 @@ def _rewrite_epub(path, transform):
 
 
 def write_book_metadata(path, title=None, author=None, series=None, series_index=None):
-    ET.register_namespace("dc", epub.NAMESPACES["DC"])
-    ET.register_namespace("opf", epub.NAMESPACES["OPF"])
-    clean_title = str(title or "").strip()
-    clean_author = str(author or "").strip()
-    clean_series = str(series or "").strip()
-    clean_series_index = str(series_index or "").strip()
+    """Update a book's own metadata. None leaves a field as it is; an empty
+    series removes the book from its series.
+
+    lxml keeps the document's namespaces and prefixes as they were. ElementTree
+    renames them, after which other readers stop seeing some of the metadata.
+    """
+    clean = lambda value: " ".join(str(value or "").split())
+    before = read_book_metadata(path)
+    keep_key = None if before["identifier"] else book_key_for(before)
+    opf_ns, dc_ns = epub.NAMESPACES["OPF"], epub.NAMESPACES["DC"]
+
     def transform(src):
         opf_name = _opf_path(src)
-        opf_root = ET.fromstring(src.read(opf_name))
-        metadata = _first_child(opf_root, f"{{{epub.NAMESPACES['OPF']}}}metadata")
-        if clean_title:
-            _set_text(metadata, f"{{{epub.NAMESPACES['DC']}}}title", clean_title)
-        if clean_author:
-            _set_text(metadata, f"{{{epub.NAMESPACES['DC']}}}creator", clean_author, {"id": "creator"})
-        _remove_calibre_meta(metadata)
-        if clean_series:
-            ET.SubElement(metadata, "meta", {"name": "calibre:series", "content": clean_series})
-            if clean_series_index:
-                ET.SubElement(metadata, "meta", {"name": "calibre:series_index", "content": clean_series_index})
-        return {opf_name: ET.tostring(opf_root, encoding="utf-8", xml_declaration=True)}
+        parser = etree.XMLParser(resolve_entities=False, no_network=True)
+        root = etree.fromstring(src.read(opf_name), parser)
+        metadata = next((el for el in root.iter() if _local(el.tag) == "metadata"), None)
+        if metadata is None:
+            metadata = etree.Element(f"{{{opf_ns}}}metadata")
+            root.insert(0, metadata)
+        metas = lambda: [el for el in metadata.iter() if _local(el.tag) == "meta"]
+
+        def set_dc(name, value):
+            el = next(metadata.iter(f"{{{dc_ns}}}{name}"), None)
+            if el is None:
+                el = etree.SubElement(metadata, f"{{{dc_ns}}}{name}", nsmap={"dc": dc_ns})
+            el.text = value
+            return el
+
+        if clean(title):
+            set_dc("title", clean(title))
+        if clean(author):
+            value = author_name(author)
+            creator = set_dc("creator", value)
+            file_as = f"{{{opf_ns}}}file-as"
+            if creator.get(file_as) is not None:
+                creator.set(file_as, value)
+            for el in metas():
+                if creator.get("id") and el.get("refines") == f"#{creator.get('id')}" and el.get("property") == "file-as":
+                    el.text = value
+        if series is not None:
+            gone = [el for el in metas()
+                    if {el.get("name"), el.get("property")} & {"calibre:series", "calibre:series_index", "belongs-to-collection"}]
+            ids = {f"#{el.get('id')}" for el in gone if el.get("id")}
+            gone += [el for el in metas() if el.get("refines") in ids]
+            for el in gone:
+                el.getparent().remove(el)
+            if clean(series):
+                etree.SubElement(metadata, f"{{{opf_ns}}}meta", name="calibre:series", content=clean(series))
+                if clean(series_index):
+                    etree.SubElement(metadata, f"{{{opf_ns}}}meta", name="calibre:series_index", content=clean(series_index))
+        if keep_key and not any(el.get("name") == KEY_META for el in metas()):
+            etree.SubElement(metadata, f"{{{opf_ns}}}meta", name=KEY_META, content=keep_key)
+        return {opf_name: etree.tostring(root.getroottree(), encoding="utf-8", xml_declaration=True)}
     _rewrite_epub(path, transform)
     return read_book_metadata(path)
 
@@ -583,10 +665,6 @@ def write_club_id(path, club_id):
         tag = f'<{close.group(1).decode()}meta name="{CLUB_META}" content="{club_id}"/>'.encode()
         return {opf_name: data[:close.start()] + tag + data[close.start():]}
     _rewrite_epub(path, transform)
-
-
-def _local(tag):
-    return tag.rsplit("}", 1)[-1]
 
 
 def _strip_href(base_dir, href):

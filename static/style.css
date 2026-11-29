@@ -326,3 +326,19 @@ body.journal-open{overflow:hidden}
 #book-actions-title:focus{outline:none}
 /* Keyboard focus without the browser's rounded, blurred ring: e-ink is square and flat. */
 :focus-visible{outline:2px solid var(--fg);outline-offset:2px}
+/* Folding shelves (Layout): full-width rows that open and close. */
+#library-section.folding{padding:0}
+.book-group.shelf{margin:0;border-bottom:2px solid var(--fg)}
+.book-group.shelf:last-child{border-bottom:0}
+.shelf>summary{margin:0;padding:24px;gap:16px;cursor:pointer;list-style:none}
+.shelf>summary::-webkit-details-marker{display:none}
+.shelf>summary:focus-visible{outline-offset:-4px}
+.shelf>summary svg{flex:0 0 auto;width:24px;height:24px}
+.shelf[open]>summary svg{transform:rotate(180deg)}
+.folding .shelf-books{padding:0 24px 24px}
+#library-section.folding>#library>.shelf-books:first-child{padding:24px}
+@media(max-width:640px){.shelf>summary{padding:16px}.folding .shelf-books{padding:0 16px 16px}}
+/* Menu controls fill the width, with their options sharing it and centered. */
+#drawer .drawer-field>.seg{display:flex;width:100%;align-self:stretch}
+#drawer .drawer-field>.seg button{flex:1 1 0;padding-left:4px;padding-right:4px;display:flex;align-items:center;justify-content:center;text-align:center}
+#drawer .drawer-field>.btn{width:100%;align-self:stretch;text-align:center}
