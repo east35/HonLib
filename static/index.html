@@ -74,7 +74,10 @@
         </div>
         <div class="drawer-field">
           <span class="drawer-label">Layout</span>
-          <button type="button" id="view-toggle" class="btn view-toggle" aria-label="Toggle layout between cover and table">Cover</button>
+          <div class="seg seg-wrap" id="view-toggle" role="group" aria-label="Cover or table">
+            <button type="button" data-view="cover">Cover</button>
+            <button type="button" data-view="table">Table</button>
+          </div>
           <div class="seg seg-wrap" id="shelves-toggle" role="group" aria-label="Shelves">
             <button type="button" data-shelves="open">Open Shelves</button>
             <button type="button" data-shelves="folding">Folding Shelves</button>
@@ -130,8 +133,6 @@
       </div>
       <div class="modal-body book-actions-body">
         <button type="button" id="book-action-reset" class="btn">Reset progress</button>
-        <button type="button" id="book-action-edit" class="btn">Edit Details</button>
-        <div id="book-edit-panel" class="hidden"></div>
         <button type="button" id="book-action-club" class="btn hidden"></button>
         <div id="book-club-panel" class="book-club-panel hidden"></div>
         <button type="button" id="book-action-delete" class="btn primary">Delete book</button>

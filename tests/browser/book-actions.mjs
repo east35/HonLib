@@ -37,7 +37,7 @@ try {
   assert.equal(await modal.isVisible(), true, "ellipsis did not open book options");
   assert.deepEqual(
     await modal.locator(".book-actions-body button:not(.hidden)").allTextContents(),
-    ["Reset progress", "Edit Details", "Delete book"],
+    ["Reset progress", "Delete book"],
     "book options changed",
   );
 
@@ -58,10 +58,19 @@ try {
   await libraryRow.locator("[data-book-actions]").click();
   assert.deepEqual(
     await modal.locator(".book-actions-body button:not(.hidden)").allTextContents(),
-    ["Reset progress", "Edit Details", "Delete book"],
+    ["Reset progress", "Delete book"],
     "table book options changed",
   );
   await modal.locator("[data-close-book-actions]").click();
+
+  const pickShelves = (name) => page.locator(`[data-shelves="${name}"]`).evaluate((b) => b.click());
+  await pickShelves("folding");
+  assert.equal(await libraryRow.isVisible(), true, "choosing the current layout again closed the shelves");
+  await pickShelves("open");
+  await pickShelves("folding");
+  assert.equal(await libraryRow.isVisible(), false, "switching layouts should close every shelf");
+  await page.reload({ waitUntil: "networkidle" });
+  assert.equal(await libraryRow.isVisible(), false, "closed shelves reopened after a reload");
 
   await page.evaluate(() => localStorage.setItem("ebook-library.libview", JSON.stringify({ view: "cover", sort: "series", dir: "asc" })));
   await page.reload({ waitUntil: "networkidle" });
@@ -75,7 +84,7 @@ try {
   await libraryCard.click();
   assert.deepEqual(
     await modal.locator(".book-actions-body button:not(.hidden)").allTextContents(),
-    ["Read", "Edit Details", "Remove"],
+    ["Read", "Remove"],
     "unread cover choices changed",
   );
   page.once("dialog", (dialog) => dialog.accept());
