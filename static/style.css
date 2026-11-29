@@ -68,7 +68,6 @@
 .reader[data-reader-theme="dark"] .dict-popover{background:#000;color:#fff;border-color:#fff}
 .reader[data-reader-theme="dark"] .reader-font-item.current{background:#fff;color:#000}
 #open-menu circle{fill:var(--bg)}
-.view-toggle{align-self:flex-start;min-width:120px;text-align:center}
 .drawer{position:fixed;inset:0;z-index:90}.drawer.hidden{display:none!important}.drawer-scrim{position:absolute;inset:0;background:var(--scrim)}.drawer-panel{position:absolute;top:0;right:0;height:100%;width:min(360px,88vw);background:var(--bg);color:var(--fg);border-left:2px solid var(--fg);display:flex;flex-direction:column;overflow:auto}.drawer-head{flex:0 0 auto;display:flex;align-items:center;justify-content:flex-end;gap:12px;padding:14px 16px;border-bottom:2px solid var(--fg)}.drawer-head h3{margin:0;font-size:18px}.drawer-body{padding:16px;display:flex;flex-direction:column;gap:18px}.drawer-field{display:flex;flex-direction:column;gap:8px}.drawer-field label,.drawer-label{font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.6px}.drawer-field input,.drawer-field select{background:var(--bg);border:2px solid var(--fg);padding:10px 12px;color:var(--fg);font:inherit;font-size:15px;outline:0;width:100%}.drawer-divider{border-top:2px solid var(--fg)}.sort-dir{align-self:flex-start}
 .seg{display:inline-flex;flex-wrap:nowrap;border:2px solid var(--fg)}.seg.seg-wrap{flex-wrap:wrap}.seg button{background:var(--bg);color:var(--fg);border:0;border-right:2px solid var(--fg);padding:9px 13px;cursor:pointer;font:inherit;font-size:14px;white-space:nowrap}.seg button:last-child{border-right:0}.seg button.active{background:var(--fg);color:var(--bg);font-weight:700}
 .as-table{display:block}.book-table{width:100%;border-collapse:collapse;table-layout:fixed}.book-row{cursor:pointer;border-top:2px solid var(--fg)}.book-table tbody tr:first-child{border-top:0}.book-row td{padding:8px 10px;vertical-align:middle}.book-row .c-cover{width:46px}.row-cover{width:36px;height:54px;object-fit:cover;display:block;background:var(--bg)}.row-cover-ph{display:flex;align-items:center;justify-content:center;font-weight:800;font-size:13px;border:1px solid currentColor}.c-title{font-weight:700}.row-title{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.c-author{font-size:14px;opacity:.85;width:28%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.c-status{text-align:right;white-space:nowrap;width:160px}.c-status .row-status{display:inline-block;max-width:74px;font-weight:800;font-size:13px;margin-right:6px;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}.row-actions{display:inline-flex;align-items:center;gap:8px;vertical-align:middle}.c-status .reset-btn{vertical-align:middle}.book-row:hover .row-title{text-decoration:underline}
@@ -326,6 +325,10 @@ body.journal-open{overflow:hidden}
 #book-actions-title:focus{outline:none}
 /* Keyboard focus without the browser's rounded, blurred ring: e-ink is square and flat. */
 :focus-visible{outline:2px solid var(--fg);outline-offset:2px}
+/* The top bar waits just off screen, and scrolling up pulls it into view (its
+   top is set in app.js). Its line only shows while it's over the page. */
+.topbar{position:sticky;top:-100vh;z-index:4;background:var(--bg)}
+.topbar.floating::after{content:"";position:absolute;left:0;right:0;top:100%;height:2px;background:var(--fg)}
 /* Folding shelves (Layout): full-width rows that open and close. */
 #library-section.folding{padding:0}
 .book-group.shelf{margin:0;border-bottom:2px solid var(--fg)}
@@ -335,9 +338,18 @@ body.journal-open{overflow:hidden}
 .shelf>summary:focus-visible{outline-offset:-4px}
 .shelf>summary svg{flex:0 0 auto;width:24px;height:24px}
 .shelf[open]>summary svg{transform:rotate(180deg)}
-.folding .shelf-books{padding:0 24px 24px}
+/* An open shelf's title stays in view while its books scroll under it. Its line
+   only shows then, but always takes up space so nothing shifts. */
+.shelf[open]>summary{position:sticky;top:0;z-index:3;background:var(--bg);border-bottom:2px solid var(--bg)}
+.shelf.stuck[open]>summary{border-bottom-color:var(--fg)}
+.shelf .group-grid{padding:24px}
+/* Table rows run edge to edge, with their contents in line with the title. */
+.shelf .book-row td:first-child{padding-left:24px}
+.shelf .book-row td:last-child{padding-right:24px}
+.shelf .book-row .c-cover{width:60px}
+.shelf .book-row .c-status{width:174px}
 #library-section.folding>#library>.shelf-books:first-child{padding:24px}
-@media(max-width:640px){.shelf>summary{padding:16px}.folding .shelf-books{padding:0 16px 16px}}
+@media(max-width:640px){.shelf>summary,.shelf .group-grid{padding:16px}.shelf .book-row td:first-child{padding-left:16px}.shelf .book-row td:last-child{padding-right:16px}.shelf .book-row .c-cover{width:52px}.shelf .book-row .c-status{width:136px}}
 /* Menu controls fill the width, with their options sharing it and centered. */
 #drawer .drawer-field>.seg{display:flex;width:100%;align-self:stretch}
 #drawer .drawer-field>.seg button{flex:1 1 0;padding-left:4px;padding-right:4px;display:flex;align-items:center;justify-content:center;text-align:center}

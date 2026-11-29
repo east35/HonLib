@@ -210,13 +210,6 @@ def _crosspoint_sync_book(document_id):
                 matches.append((book, path))
         except (OSError, ValueError):
             continue
-    if not matches:
-        # The reader may still hold the copy from before HonLib moved or edited it.
-        try:
-            path, book = _book_path_by_id(progress.moved_document(document_id) or "")
-            return book, path
-        except (OSError, ValueError):
-            return None
     # An ambiguous filename must never send the progress of the wrong book.
     return matches[0] if len(matches) == 1 else None
 
@@ -309,18 +302,8 @@ def current_staging_folder():
     return STAGING_FOLDER
 
 
-def _current_book_id(book_id):
-    """Follow a book that has moved, for a device still using its old id. An id
-    that belongs to a book in the library is never redirected."""
-    moved = progress.moved_book(book_id)
-    if moved == book_id:
-        return book_id
-    ids = {book["id"] for book in library.scan_library(current_library_folder(), use_cache=True)}
-    return moved if book_id not in ids and moved in ids else book_id
-
-
 def _book_path_by_id(book_id):
-    book = library.find_book_by_id(current_library_folder(), _current_book_id(book_id))
+    book = library.find_book_by_id(current_library_folder(), book_id)
     return library.resolve_book_path(current_library_folder(), book["path"]), book
 
 
@@ -731,7 +714,7 @@ def get_progress():
 @app.route("/api/progress", methods=["POST"])
 def post_progress():
     data = request.get_json(force=True) or {}
-    book_id = _current_book_id((data.get("book_id") or "").strip())
+    book_id = (data.get("book_id") or "").strip()
     if not book_id:
         return jsonify({"ok": False, "error": "book_id required"}), 400
     result = progress.update_book_progress(
@@ -747,7 +730,7 @@ def post_progress():
 @app.route("/api/progress/reset", methods=["POST"])
 def reset_progress():
     data = request.get_json(force=True) or {}
-    book_id = _current_book_id((data.get("book_id") or "").strip())
+    book_id = (data.get("book_id") or "").strip()
     if not book_id:
         return jsonify({"ok": False, "error": "book_id required"}), 400
     progress.reset_book_progress(book_id)
@@ -757,7 +740,7 @@ def reset_progress():
 @app.route("/api/bookmarks", methods=["POST"])
 def post_bookmark():
     data = request.get_json(force=True) or {}
-    book_id = _current_book_id((data.get("book_id") or "").strip())
+    book_id = (data.get("book_id") or "").strip()
     cfi = (data.get("cfi") or "").strip()
     if not book_id:
         return jsonify({"ok": False, "error": "book_id required"}), 400
@@ -1034,30 +1017,6 @@ def delete_book(book_id):
         "books": books,
         "groups": library.group_books(books),
     })
-
-
-@app.route("/api/book/<book_id>/details", methods=["POST"])
-def edit_book(book_id):
-    """Change a book's details in the EPUB itself and re-file it to match."""
-    data = request.get_json(silent=True) if request.is_json else None
-    if not isinstance(data, dict):
-        return jsonify({"ok": False, "error": "JSON request required"}), 415
-    changes = {k: str(data[k] or "").strip() for k in ("title", "author", "series", "series_index") if k in data}
-    if not changes or any(k in changes and not changes[k] for k in ("title", "author")):
-        return jsonify({"ok": False, "error": "Title and author are required"}), 400
-    try:
-        _, book = _book_path_by_id(book_id)
-    except (FileNotFoundError, ValueError):
-        return jsonify({"ok": False, "error": "Book not found"}), 404
-    if book.get("club_id"):
-        return jsonify({"ok": False, "error": "Book club copies have to stay identical, so they can't be edited"}), 409
-    try:
-        new_path = shelving.update_book(current_library_folder(), book["path"], changes)
-    except Exception as e:
-        library.refresh_library(current_library_folder())
-        return jsonify({"ok": False, "error": str(e)}), 500
-    _club_publish(library.refresh_library(current_library_folder()))
-    return jsonify({"ok": True, "id": library.book_id_for_relpath(new_path), "path": new_path})
 
 
 @app.route("/api/book/<book_id>/file")

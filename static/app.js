@@ -12,7 +12,6 @@ const els = {
   segAdd: $("#seg-add"), segStaging: $("#seg-staging"), paneAdd: $("#pane-add"), paneStaging: $("#pane-staging"),
   library: $("#library"), librarySection: $("#library-section"), inprogress: $("#inprogress"), inprogressSection: $("#inprogress-section"), finished: $("#finished"), finishedSection: $("#finished-section"),
   flatSection: $("#flat-section"), flatResults: $("#flat-results"), resultsHead: $("#results-head"), resultsClear: $("#results-clear"), shelvesToggle: $("#shelves-toggle"),
-  bookActionEdit: $("#book-action-edit"), bookEditPanel: $("#book-edit-panel"),
   appUpdate: $("#app-update"), appUpdateMessage: $("#app-update-message"), appUpdateApply: $("#app-update-apply"), appUpdateDismiss: $("#app-update-dismiss"),
   openMenu: $("#open-menu"), drawer: $("#drawer"), libSearch: $("#lib-search"), viewToggle: $("#view-toggle"), sortToggle: $("#sort-toggle"), sortDir: $("#sort-dir"), filterAuthor: $("#filter-author"), filterSeries: $("#filter-series"), clearFilters: $("#clear-filters"), libFont: $("#lib-font"),
   bookActionsModal: $("#book-actions-modal"), bookActionsTitle: $("#book-actions-title"), bookActionReset: $("#book-action-reset"), bookActionDelete: $("#book-action-delete"),
@@ -424,7 +423,7 @@ function authorSearchText(b) {
   return authorsOf(b).map((a) => { const [last, ...first] = a.split(", "); return `${a} ${first.join(" ")} ${last}`; }).join(" ");
 }
 // Series names already in the library, for the Series suggestions when
-// importing or editing a book.
+// importing a book.
 function knownSeriesNames() { return browseEntries("series").map((e) => e.name); }
 const SECTION_KEYS = {
   title: (b) => firstLetter(b.title),
@@ -621,13 +620,73 @@ function appendFoldingShelf({ name, books }, kind) {
   const remember = (open) => {
     if (open === openShelves.has(id)) return;
     if (open) openShelves.add(id); else openShelves.delete(id);
-    try { localStorage.setItem("ebook-library.open-shelves", JSON.stringify([...openShelves])); } catch {}
+    saveOpenShelves();
   };
   // Saved on the tap itself: "toggle" comes later, and a redraw or reload in
   // between would lose it. Click also covers the keyboard.
-  shelf.querySelector("summary").addEventListener("click", () => remember(!shelf.open));
+  shelf.querySelector("summary").addEventListener("click", () => {
+    remember(!shelf.open);
+    // Closing from a stuck title: stay at this shelf, not wherever the page
+    // ends up once its books are gone.
+    const above = shelf.getBoundingClientRect().top - navOffset();
+    if (shelf.open && above < 0) {
+      window.scrollBy(0, above);
+      navLastY = window.scrollY;   // not the reader scrolling up
+    }
+  });
+  shelf.addEventListener("toggle", markStuckShelf);
   els.library.appendChild(shelf);
 }
+// A shelf title gets its line only while books are scrolling under it.
+function markStuckShelf() {
+  const edge = navOffset();
+  els.library.querySelectorAll(".shelf").forEach((shelf) => {
+    const { top, bottom } = shelf.getBoundingClientRect();
+    shelf.querySelector("summary").style.top = `${edge}px`;
+    shelf.classList.toggle("stuck", shelf.open && top <= edge - 1 && bottom > edge);
+  });
+}
+
+// ---- Top bar ---------------------------------------------------------------
+// The bar waits just off screen and moves with the page: scrolling up pulls it
+// into view, scrolling down pushes it back out, and it can rest part way. An
+// open shelf's title sticks to its bottom edge.
+const topbar = $(".topbar");
+let navHeight = 0, navVisible = 0, navLastY = 0, navLastPage = 0;
+function navOffset() { return Math.floor(navVisible); }
+function placeNav(visible) {
+  navHeight = topbar.getBoundingClientRect().height;
+  // What shows anyway, near the top of the page.
+  const inPlace = Math.max(0, navHeight - Math.max(0, window.scrollY));
+  navVisible = Math.min(navHeight, Math.max(inPlace, visible));
+  topbar.style.top = `${navVisible - navHeight}px`;
+  topbar.classList.toggle("floating", navVisible > inPlace + 0.5);
+  markStuckShelf();
+}
+// If the page itself changed (a shelf closed, a redraw), that may be what moved
+// us, so the bar stays where it is.
+function trackPage() {
+  const page = document.documentElement.scrollHeight;
+  // Within the page, so iOS bouncing off either end doesn't move the bar.
+  const y = Math.max(0, Math.min(window.scrollY, page - window.innerHeight));
+  const moved = page === navLastPage ? y - navLastY : 0;
+  navLastPage = page;
+  navLastY = y;
+  return moved;
+}
+window.addEventListener("scroll", () => placeNav(navVisible - trackPage()), { passive: true });
+// Seen as they happen, so the next scroll isn't mistaken for part of them.
+if ("ResizeObserver" in window) {
+  new ResizeObserver(() => { if (document.documentElement.scrollHeight !== navLastPage) trackPage(); }).observe(document.body);
+}
+window.addEventListener("resize", () => placeNav(navVisible >= navHeight ? Infinity : navVisible));
+// Tabbing to a button in the bar shows all of it. A tap mustn't: the button
+// would move out from under it.
+topbar.addEventListener("focusin", (e) => {
+  try { if (!e.target.matches(":focus-visible")) return; } catch { return; }
+  placeNav(Infinity);
+});
+placeNav(0);
 
 // Rebuild the author/series filter dropdowns from the current library, keeping
 // the active selection if it still exists.
@@ -649,7 +708,7 @@ function populateFilters() {
 // Reflect libView/libSearch/libFilter in the drawer controls.
 function updateLibControls() {
   els.libSearch.value = libSearch;
-  els.viewToggle.textContent = libView.view === "table" ? "Table" : "Cover";
+  els.viewToggle.querySelectorAll("[data-view]").forEach((b) => b.classList.toggle("active", b.dataset.view === (libView.view === "table" ? "table" : "cover")));
   els.shelvesToggle.querySelectorAll("[data-shelves]").forEach((b) => b.classList.toggle("active", b.dataset.shelves === libView.shelves));
   els.sortToggle.querySelectorAll("[data-sort]").forEach((b) => b.classList.toggle("active", b.dataset.sort === libView.sort));
   els.sortDir.textContent = libView.dir === "desc" ? "Z → A" : "A → Z";
@@ -664,6 +723,7 @@ function populateFontSelect() {
   els.libFont.innerHTML = FONTS.map((f) => `<option value="${f.id}">${escapeHtml(f.label)}</option>`).join("");
   els.libFont.value = readerSettings.font;
 }
+function saveOpenShelves() { try { localStorage.setItem("ebook-library.open-shelves", JSON.stringify([...openShelves])); } catch {} }
 function saveLibView() { localStorage.setItem("ebook-library.libview", JSON.stringify({ view: libView.view, sort: libView.sort, dir: libView.dir, shelves: libView.shelves })); }
 
 const MORE_ICON = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="19" cy="12" r="2" /></svg>';
@@ -739,9 +799,6 @@ function openBookActions(book, mode = "maintenance") {
   els.bookActionDelete.disabled = false;
   renderClubPanel(book);
   renderClubAction(book);
-  closeEditPanel();
-  // Both copies of a club book have to stay identical.
-  els.bookActionEdit.classList.toggle("hidden", !!book.club_id);
   // Focus the title, not a button: a focused first button gets the browser's
   // focus ring and looks unlike the buttons below it.
   openModal(els.bookActionsModal, els.bookActionsTitle);
@@ -771,45 +828,6 @@ els.bookActionDelete.addEventListener("click", async () => {
   const book = bookActionsBook;
   if (!book) return;
   if (await deleteBook(book, els.bookActionDelete)) closeBookActions();
-});
-// Edit Details changes the EPUB itself and re-files it to match, so readers
-// that sync the library see the same details.
-function closeEditPanel() {
-  els.bookEditPanel.classList.add("hidden");
-  els.bookEditPanel.innerHTML = "";
-}
-els.bookActionEdit.addEventListener("click", () => {
-  const book = bookActionsBook;
-  if (!book) return;
-  if (!els.bookEditPanel.classList.contains("hidden")) { closeEditPanel(); return; }
-  const field = (label, name, extra = "") =>
-    `<label>${label}<input data-edit="${name}" type="text" value="${escapeHtml(String(book[name] ?? ""))}" autocomplete="off"${extra}></label>`;
-  els.bookEditPanel.innerHTML = `<div class="staging-grid">${field("Title", "title")}${field("Author (Last, First)", "author")}` +
-    `${field("Series", "series", ' list="edit-series-options"')}${field("Book #", "series_index", ' inputmode="decimal"')}</div>` +
-    `<datalist id="edit-series-options">${knownSeriesNames().map((name) => `<option value="${escapeHtml(name)}"></option>`).join("")}</datalist>` +
-    `<div class="row"><button type="button" class="btn primary" data-edit-save>Save</button></div>`;
-  els.bookEditPanel.classList.remove("hidden");
-  const save = els.bookEditPanel.querySelector("[data-edit-save]");
-  save.addEventListener("click", async () => {
-    const changes = {};
-    els.bookEditPanel.querySelectorAll("[data-edit]").forEach((input) => {
-      if (input.value.trim() !== String(book[input.dataset.edit] ?? "").trim()) changes[input.dataset.edit] = input.value.trim();
-    });
-    if (!Object.keys(changes).length) { closeEditPanel(); return; }
-    // The server replaces a series and its number together.
-    if ("series" in changes || "series_index" in changes) {
-      for (const name of ["series", "series_index"]) changes[name] = els.bookEditPanel.querySelector(`[data-edit="${name}"]`).value.trim();
-    }
-    save.disabled = true;
-    try {
-      await api(`/api/book/${encodeURIComponent(book.id)}/details`, { method: "POST", body: JSON.stringify(changes) });
-      closeBookActions();
-      await loadLibrary();
-    } catch (e) {
-      alert("Couldn't save details: " + e.message);
-      save.disabled = false;
-    }
-  });
 });
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !els.bookActionsModal.classList.contains("hidden")) closeBookActions();
@@ -3265,13 +3283,17 @@ els.libSearch.addEventListener("input", () => {
   clearTimeout(libSearchTimer);
   libSearchTimer = setTimeout(renderSections, 120);
 });
-els.viewToggle.addEventListener("click", () => {
-  libView.view = libView.view === "table" ? "cover" : "table";
+els.viewToggle.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-view]"); if (!b) return;
+  libView.view = b.dataset.view;
   saveLibView(); updateLibControls(); renderSections();
 });
 els.shelvesToggle.addEventListener("click", (e) => {
   const b = e.target.closest("[data-shelves]"); if (!b) return;
+  if (b.dataset.shelves === libView.shelves) return;
   libView.shelves = b.dataset.shelves;
+  // Changing the layout starts over with every shelf closed.
+  openShelves.clear(); saveOpenShelves();
   saveLibView(); updateLibControls(); renderSections();
 });
 els.sortToggle.addEventListener("click", (e) => {

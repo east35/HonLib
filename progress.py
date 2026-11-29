@@ -7,9 +7,6 @@ from pathlib import Path
 _config_dir = os.environ.get("EBOOK_LIB_CONFIG_DIR")
 CONFIG_DIR = Path(_config_dir) if _config_dir else Path.home() / ".ebook-library-config"
 PROGRESS_PATH = CONFIG_DIR / "progress.json"
-# Books that have moved: old id -> new id, and the ids a reader's sync knows the
-# old file by -> new id. Lets a device that hasn't caught up keep its place.
-MOVES_PATH = CONFIG_DIR / "moves.json"
 _lock = threading.Lock()
 
 
@@ -131,77 +128,3 @@ def update_bookmark(book_id, *, cfi, add, percent=None, label=None):
             by_book.pop(book_id, None)
         save_progress(data)
         return list(by_book.get(book_id, []))
-
-
-# ---- Moved books -----------------------------------------------------------
-
-def _load_moves():
-    try:
-        data = json.loads(MOVES_PATH.read_text(encoding="utf-8"))
-        return {"books": dict(data["books"]), "documents": dict(data["documents"])}
-    except (OSError, ValueError, KeyError, TypeError):
-        return {"books": {}, "documents": {}}
-
-
-def _save_moves(moves):
-    MOVES_PATH.parent.mkdir(parents=True, exist_ok=True)
-    tmp = MOVES_PATH.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(moves, indent=2), encoding="utf-8")
-    os.replace(tmp, MOVES_PATH)
-
-
-def moved_book(book_id):
-    return _load_moves()["books"].get(book_id, book_id)
-
-
-def moved_document(document_id):
-    return _load_moves()["documents"].get(document_id)
-
-
-def move_book(old_id, new_id, documents=()):
-    """Carry a book's position and bookmarks to its new id."""
-    with _lock:
-        moves = _load_moves()
-        if old_id != new_id:
-            for known in moves.values():
-                for name, target in known.items():
-                    if target == old_id:
-                        known[name] = new_id
-            moves["books"][old_id] = new_id
-            moves["books"].pop(new_id, None)
-        for document in documents:
-            moves["documents"][document] = new_id
-        _save_moves(moves)
-        if old_id == new_id:
-            return
-        data = load_progress()
-        changed = False
-        for section in ("books", "bookmarks"):
-            if old_id in data[section]:
-                data[section][new_id] = data[section].pop(old_id)
-                changed = True
-        if changed:
-            save_progress(data)
-
-
-def snapshot():
-    """What restore() needs to undo a move_book()."""
-    with _lock:
-        return {"progress": load_progress(), "moves": _load_moves()}
-
-
-def restore(saved, old_id):
-    """Undo a failed move of one book, leaving every other book's newer
-    progress alone."""
-    with _lock:
-        moved_to = _load_moves()["books"].get(old_id)
-        if moved_to and saved["moves"]["books"].get(old_id) != moved_to:
-            data = load_progress()
-            for section in ("books", "bookmarks"):
-                if old_id not in data[section] and old_id in saved["progress"][section] and moved_to in data[section]:
-                    data[section][old_id] = data[section].pop(moved_to)
-                    if moved_to in saved["progress"][section]:
-                        data[section][moved_to] = saved["progress"][section][moved_to]
-            save_progress(data)
-        if _load_moves() != saved["moves"]:
-            _save_moves(saved["moves"])
