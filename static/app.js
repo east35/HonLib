@@ -11,9 +11,10 @@ const els = {
   ircQuery: $("#irc-query"), ircSearch: $("#irc-search"), ircLog: $("#irc-log"), ircResults: $("#irc-results"), stagingResults: $("#staging-results"), addIcon: $("#add-icon"),
   segAdd: $("#seg-add"), segStaging: $("#seg-staging"), paneAdd: $("#pane-add"), paneStaging: $("#pane-staging"),
   library: $("#library"), librarySection: $("#library-section"), inprogress: $("#inprogress"), inprogressSection: $("#inprogress-section"), finished: $("#finished"), finishedSection: $("#finished-section"),
-  flatSection: $("#flat-section"), flatResults: $("#flat-results"),
+  flatSection: $("#flat-section"), flatResults: $("#flat-results"), resultsHead: $("#results-head"), resultsClear: $("#results-clear"), shelvesToggle: $("#shelves-toggle"),
+  bookActionEdit: $("#book-action-edit"), bookEditPanel: $("#book-edit-panel"),
   appUpdate: $("#app-update"), appUpdateMessage: $("#app-update-message"), appUpdateApply: $("#app-update-apply"), appUpdateDismiss: $("#app-update-dismiss"),
-  openMenu: $("#open-menu"), drawer: $("#drawer"), libSearch: $("#lib-search"), viewToggle: $("#view-toggle"), sortToggle: $("#sort-toggle"), sortDir: $("#sort-dir"), filterAuthor: $("#filter-author"), filterGroup: $("#filter-group"), clearFilters: $("#clear-filters"), libFont: $("#lib-font"),
+  openMenu: $("#open-menu"), drawer: $("#drawer"), libSearch: $("#lib-search"), viewToggle: $("#view-toggle"), sortToggle: $("#sort-toggle"), sortDir: $("#sort-dir"), filterAuthor: $("#filter-author"), filterSeries: $("#filter-series"), clearFilters: $("#clear-filters"), libFont: $("#lib-font"),
   bookActionsModal: $("#book-actions-modal"), bookActionsTitle: $("#book-actions-title"), bookActionReset: $("#book-action-reset"), bookActionDelete: $("#book-action-delete"),
   reader: $("#reader"), viewer: $("#epub-viewer"), readerLoading: $("#reader-loading"), readerClose: $("#reader-close"), tocView: $("#toc-view"), tocList: $("#toc-list"), tocLocation: $("#toc-location"), tocBack: $("#toc-back"), tocToggle: $("#toc-toggle"), tocContentsTab: $("#toc-contents-tab"), tocBookmarksTab: $("#toc-bookmarks-tab"), bookmarksList: $("#bookmarks-list"), bookmarkToggle: $("#bookmark-toggle"), readerTheme: $("#reader-theme"), readerFullscreen: $("#reader-fullscreen"), readerSpread: $("#reader-spread"), readerColumns: $("#reader-columns"), readerProgressToggle: $("#reader-progress-toggle"), readerProgress: $("#reader-progress"), readerProgressTrack: $("#reader-progress-track"), readerProgressFill: $("#reader-progress-fill"), readerProgressSegments: $("#reader-progress-segments"), readerProgressLabel: $("#reader-progress-label"), readerProgressCycle: $("#reader-progress-cycle"), sizeToggle: $("#reader-size"), readerFonts: $("#reader-fonts"), readerRefresh: $("#reader-refresh"), readerRefreshPanel: $("#reader-refresh-panel"), readerRefreshSlider: $("#reader-refresh-slider"), readerRefreshValue: $("#reader-refresh-value"), readerCollapse: $("#reader-collapse"), dictPopover: $("#dict-popover"), passageSheet: $("#passage-sheet"), tocPassagesTab: $("#toc-passages-tab"), passagesPanel: $("#passages-panel"), passagesList: $("#passages-list"), passagesScopeBook: $("#passages-scope-book"), passagesScopeJournal: $("#passages-scope-journal"), passagesSearch: $("#passages-search"), passagesTag: $("#passages-tag"), visitBar: $("#visit-bar"), visitLabel: $("#visit-label"), visitBack: $("#visit-back"), visitPlace: $("#visit-place"), hitLeft: $("#reader-hit-left"), hitCenter: $("#reader-hit-center"), hitRight: $("#reader-hit-right"), hitBack: $("#reader-hit-back"), hitMenu: $("#reader-hit-menu"),
 };
@@ -22,17 +23,21 @@ let currentJob = null;
 let pollTimer = null;
 let progress = { books: {}, bookmarks: {} };
 let allBooks = [];
-let allGroups = [];
 // Library browsing state. `view` (cover|table), `sort` and `dir` persist; the
 // search box and the author/series filters are session-only (reset on reload)
 // so reopening the app always shows the whole library.
 let libView = JSON.parse(localStorage.getItem("ebook-library.libview") || '{"view":"cover","sort":"series","dir":"asc"}');
-// "series" is the default grouped browse; sanitize any stale stored values.
+// "series" is the default; sanitize any stale stored values.
 if (!["series", "title", "author", "genre"].includes(libView.sort)) libView.sort = "series";
 if (libView.view !== "table") libView.view = "cover";
 if (libView.dir !== "desc") libView.dir = "asc";
+// Open shelves are the default; folding ones are each device's own choice.
+if (libView.shelves !== "folding") libView.shelves = "open";
+// Which folding shelves are unfolded, as "sort:name". They all start closed.
+let openShelves = new Set();
+try { openShelves = new Set(JSON.parse(localStorage.getItem("ebook-library.open-shelves") || "[]")); } catch {}
 let libSearch = "";
-let libFilter = { author: "", group: "" };
+let libFilter = { author: "", series: "" };
 let currentBook = null;
 let bookActionsBook = null;
 let bookActionsMode = "maintenance";
@@ -390,75 +395,53 @@ async function loadLibrary() {
 
 function setLibraryData(res) {
   allBooks = (res.books || []).map((b) => ({ ...b, ...(progress.books[b.id] || {}) }));
-  allGroups = (res.groups || []).map((g) => ({
-    ...g,
-    books: (g.books || []).map((b) => ({ ...b, ...(progress.books[b.id] || {}) })),
-  }));
   populateFilters();
 }
 
 function bookKind(b) { return isFinished(b) ? "complete" : isInProgress(b) ? "inprogress" : "library"; }
 
-// Per-sort ordering key (how books are ranked) and section key (the header a
-// book falls under). "series" uses the folder/group for both — that's the
-// default grouped browse. Alphabetical sorts header by first letter; genre by
-// its name (same "header per group" pattern as series).
+// What title and genre order by, and the shelf each book falls under. Series
+// and author shelves come from browseEntries.
 const ORDER_KEYS = {
-  series: (b) => displaySeriesName(b.group || ""),
   title: (b) => b.title || "",
-  author: (b) => b.author || "",
   genre: (b) => b.genre || "",
 };
 function firstLetter(s) {
   const c = (s || "").trim().charAt(0).toUpperCase();
   return /[A-Z]/.test(c) ? c : "#";
 }
-// Library convention: a leading "The" moves to the end for display and
-// ordering, so a series/folder named "The Peripheral" lists as "Peripheral, The".
-function displaySeriesName(name) {
-  const s = (name || "").trim();
-  const m = /^the\s+(.+)$/i.exec(s);
-  return m ? `${m[1]}, The` : s;
+// Names are always shown as written. Only the order ignores a leading "The"
+// (or a folder's trailing ", The"), so "The Expanse" is listed under E.
+function sortName(name) {
+  return (name || "").trim().replace(/^the\s+/i, "").replace(/,\s*the$/i, "");
 }
-// Series names already present in the library, for the staging form's Series
-// autocomplete. Books carry an explicit `series` from their EPUB metadata;
-// folder names count too, since a series folder is often the only place the
-// name is recorded. That mix is why names are deduped on the same leading-"The"
-// -insensitive key the library sorts by: a folder "dark tower" and a metadata
-// "The Dark Tower" are one series, not two suggestions. Metadata is added first
-// so its spelling is the one offered. Values stay as recorded — the "The" flip
-// is for display only and would be wrong to write into a book's metadata.
-function knownSeriesNames() {
-  const seen = new Map();
-  const add = (raw) => {
-    const name = (raw || "").trim();
-    if (!name || name === "Library") return;
-    const key = displaySeriesName(name).replace(/,\s*the$/i, "").toLowerCase();
-    if (!seen.has(key)) seen.set(key, name);
-  };
-  for (const b of allBooks) add(b.series);
-  for (const b of allBooks) add(b.group);
-  return [...seen.values()].sort((a, b) =>
-    displaySeriesName(a).localeCompare(displaySeriesName(b), undefined, { sensitivity: "base" }));
+function byName(a, b) {
+  return sortName(a).localeCompare(sortName(b), undefined, { sensitivity: "base", numeric: true });
 }
+function authorsOf(b) { return b.authors?.length ? b.authors : b.author ? [b.author] : []; }
+// "Pratchett, Terry" is also found by typing "Terry Pratchett".
+function authorSearchText(b) {
+  return authorsOf(b).map((a) => { const [last, ...first] = a.split(", "); return `${a} ${first.join(" ")} ${last}`; }).join(" ");
+}
+// Series names already in the library, for the Series suggestions when
+// importing or editing a book.
+function knownSeriesNames() { return browseEntries("series").map((e) => e.name); }
 const SECTION_KEYS = {
-  series: (b) => b.group || "Library",
   title: (b) => firstLetter(b.title),
-  author: (b) => firstLetter(b.author),
   genre: (b) => b.genre || "No genre",
 };
 
-// Home = the default series view with nothing else applied; the only state that
-// shows the In Progress / Complete rails and the backend folder order. Any
-// search, filter, or non-series sort switches to the grouped results view.
+// Home = the series or author shelves with nothing else applied; the only
+// state that shows the In Progress / Journals / Complete sections.
+function libIsFiltered() { return !!(libSearch.trim() || libFilter.author || libFilter.series); }
 function libIsHome() {
-  return libView.sort === "series" && !libSearch.trim() && !libFilter.author && !libFilter.group;
+  return ["series", "author"].includes(libView.sort) && !libIsFiltered();
 }
 function bookMatchesFilter(b) {
-  if (libFilter.author && (b.author || "") !== libFilter.author) return false;
-  if (libFilter.group && (b.group || "") !== libFilter.group) return false;
+  if (libFilter.author && !authorsOf(b).some((a) => store.authorKey(a) === store.authorKey(libFilter.author))) return false;
+  if (libFilter.series && store.nameKey(b.series) !== store.nameKey(libFilter.series)) return false;
   const q = libSearch.trim().toLowerCase();
-  if (q && !`${b.title || ""} ${b.author || ""} ${b.series || ""}`.toLowerCase().includes(q)) return false;
+  if (q && !`${b.title || ""} ${authorSearchText(b)} ${b.series || ""}`.toLowerCase().includes(q)) return false;
   return true;
 }
 function sortBooks(books) {
@@ -537,35 +520,113 @@ function appendGroupBlock(container, name, books, kind, group = null) {
   container.appendChild(block);
 }
 function renderSections() {
-  const home = libIsHome();
-  els.flatSection.classList.toggle("hidden", home);
-  els.librarySection.classList.toggle("hidden", !home);
+  const home = libIsHome(), filtered = libIsFiltered();
+  const folding = libView.shelves === "folding";
+  // Results, and open shelves by title or genre, are a plain list.
+  const flat = filtered || (!home && !folding);
+  els.flatSection.classList.toggle("hidden", !flat);
+  els.resultsHead.classList.toggle("hidden", !filtered);
+  els.librarySection.classList.toggle("hidden", flat);
+  els.librarySection.classList.toggle("folding", folding);
   els.inprogressSection.classList.add("hidden");
   els.finishedSection.classList.add("hidden");
-  if (!home) { renderResults(); renderShelf(); return; }
-  // Home: in-progress rail, folder-grouped library, finished rail.
-  const inprog = allBooks.filter(isInProgress);
-  const finished = allBooks.filter(isFinished);
-  els.inprogressSection.classList.toggle("hidden", !inprog.length);
-  if (inprog.length) fillBooks(els.inprogress, inprog, "inprogress");
-  els.finishedSection.classList.toggle("hidden", !finished.length);
-  if (finished.length) fillBooks(els.finished, finished, "complete");
-  els.library.innerHTML = "";
-  if (!allBooks.length) { els.library.innerHTML = `<div class="lib-empty">No EPUBs found in the library folder.</div>`; renderShelf(); return; }
-  const ordered = [...allGroups].sort((a, b) =>
-    displaySeriesName(a.name).localeCompare(displaySeriesName(b.name), undefined, { sensitivity: "base" }));
-  for (const group of ordered) {
-    if (group.books.length) appendGroupBlock(els.library, displaySeriesName(group.name), group.books, "library", group.name);
+  if (flat) { renderResults(); renderShelf(); return; }
+  if (home) {
+    const inprog = allBooks.filter(isInProgress);
+    const finished = allBooks.filter(isFinished);
+    els.inprogressSection.classList.toggle("hidden", !inprog.length);
+    if (inprog.length) fillBooks(els.inprogress, inprog, "inprogress");
+    els.finishedSection.classList.toggle("hidden", !finished.length);
+    if (finished.length) fillBooks(els.finished, finished, "complete");
+  }
+  els.library.className = folding ? "" : "library";
+  els.library.innerHTML = allBooks.length ? "" : `<div class="shelf-books"><div class="lib-empty">No EPUBs found in the library folder.</div></div>`;
+  for (const shelf of shelvesFor(allBooks)) {
+    if (folding) appendFoldingShelf(shelf, home ? "library" : null);
+    else appendGroupBlock(els.library, shelf.name, shelf.books, "library", shelf.name);
   }
   renderShelf();
 }
+// Search and filter results never fold: they are what was asked for.
 function renderResults() {
-  const books = sortBooks(allBooks.filter(bookMatchesFilter));
+  const books = allBooks.filter(bookMatchesFilter);
   els.flatResults.className = "";
   els.flatResults.innerHTML = "";
-  if (!books.length) { els.flatResults.innerHTML = `<div class="lib-empty">No books match your search and filters.</div>`; return; }
-  const bySeries = libView.sort === "series";
-  for (const sec of sectionize(books, libView.sort)) appendGroupBlock(els.flatResults, bySeries ? displaySeriesName(sec.name) : sec.name, sec.books, null, bySeries ? sec.name : null);
+  if (!books.length) { els.flatResults.innerHTML = `<div class="lib-empty">${libIsFiltered() ? "No books match your search and filters." : "No EPUBs found in the library folder."}</div>`; return; }
+  for (const shelf of shelvesFor(books)) appendGroupBlock(els.flatResults, shelf.name, shelf.books, null, shelf.name);
+}
+function clearSearchAndFilters() {
+  clearTimeout(libSearchTimer);
+  libSearch = ""; libFilter = { author: "", series: "" };
+  updateLibControls(); renderSections();
+}
+
+// ---- Shelves ---------------------------------------------------------------
+// The sort decides what a shelf is: a series, an author, a letter or a genre,
+// never a mix. They come from the books' own details, not their folders.
+const STANDALONE = "Standalone";
+function seriesOrder(a, b) {
+  const n = (v) => (Number.isFinite(parseFloat(v)) ? parseFloat(v) : Infinity);
+  const x = n(a.series_index), y = n(b.series_index);
+  return x === y ? byName(a.title, b.title) : x - y;
+}
+// Every series or author among these books, in order: [{ name, books }], with
+// the books in reading order.
+function browseEntries(type, books = allBooks) {
+  const found = new Map();
+  for (const b of books) {
+    const names = type === "author" ? (authorsOf(b).length ? authorsOf(b) : ["Unknown Author"]) : b.series ? [b.series] : [];
+    for (const name of names) {
+      const key = type === "author" ? store.authorKey(name) : store.nameKey(name);
+      if (!found.has(key)) found.set(key, { name, books: [], spellings: new Map() });
+      const entry = found.get(key);
+      entry.books.push(b);
+      entry.spellings.set(name, (entry.spellings.get(name) || 0) + 1);
+    }
+  }
+  // Files can spell one name several ways ("SMITH, ANN"): show the usual one.
+  for (const e of found.values()) e.name = [...e.spellings].reduce((a, b) => (b[1] > a[1] ? b : a))[0];
+  const entries = [...found.values()].sort((a, b) => byName(a.name, b.name));
+  for (const e of entries) {
+    e.books.sort(type === "series" ? seriesOrder
+      : (a, b) => (!a.series - !b.series) || byName(a.series, b.series) || seriesOrder(a, b));
+  }
+  return entries;
+}
+function shelvesFor(books) {
+  if (libView.sort === "author") {
+    const authors = browseEntries("author", books);
+    return libView.dir === "desc" ? authors.reverse() : authors;
+  }
+  if (libView.sort === "series") {
+    const single = books.filter((b) => !b.series).sort((a, b) => byName(a.title, b.title));
+    return [...browseEntries("series", books), ...(single.length ? [{ name: STANDALONE, books: single }] : [])];
+  }
+  return sectionize(sortBooks(books), libView.sort);
+}
+// The shelves a book is on just now, so a journal can join its books (journal.js).
+function shelvesOf(book) {
+  if (!["series", "author"].includes(libView.sort)) return [];
+  return shelvesFor(allBooks).filter((s) => s.books.some((b) => b.id === book.id)).map((s) => s.name);
+}
+const CHEVRON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 9l7 7 7-7" /></svg>';
+function appendFoldingShelf({ name, books }, kind) {
+  const id = `${libView.sort}:${name}`;
+  const shelf = document.createElement("details");
+  shelf.className = "book-group shelf";
+  shelf.dataset.group = name;
+  shelf.open = openShelves.has(id);
+  shelf.innerHTML = `<summary class="lib-head"><h2>${escapeHtml(name)}</h2>${CHEVRON}</summary><div class="shelf-books"><div class="group-grid"></div></div>`;
+  fillBooks(shelf.querySelector(".group-grid"), books, kind);
+  const remember = (open) => {
+    if (open === openShelves.has(id)) return;
+    if (open) openShelves.add(id); else openShelves.delete(id);
+    try { localStorage.setItem("ebook-library.open-shelves", JSON.stringify([...openShelves])); } catch {}
+  };
+  // Saved on the tap itself: "toggle" comes later, and a redraw or reload in
+  // between would lose it. Click also covers the keyboard.
+  shelf.querySelector("summary").addEventListener("click", () => remember(!shelf.open));
+  els.library.appendChild(shelf);
 }
 
 // Rebuild the author/series filter dropdowns from the current library, keeping
@@ -578,25 +639,24 @@ function fillSelect(sel, values, current, allLabel, labelFn) {
   sel.value = values.includes(current) ? current : "";
 }
 function populateFilters() {
-  const uniq = (key) => [...new Set(allBooks.map((b) => b[key]).filter(Boolean))]
-    .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
-  if (!allBooks.some((b) => b.author === libFilter.author)) libFilter.author = "";
-  if (!allBooks.some((b) => b.group === libFilter.group)) libFilter.group = "";
-  const groups = [...new Set(allBooks.map((b) => b.group).filter(Boolean))]
-    .sort((a, b) => displaySeriesName(a).localeCompare(displaySeriesName(b), undefined, { sensitivity: "base" }));
-  fillSelect(els.filterAuthor, uniq("author"), libFilter.author, "All authors");
-  fillSelect(els.filterGroup, groups, libFilter.group, "All series / folders", displaySeriesName);
+  const authors = browseEntries("author").map((e) => e.name);
+  const series = browseEntries("series").map((e) => e.name);
+  if (!authors.includes(libFilter.author)) libFilter.author = "";
+  if (!series.includes(libFilter.series)) libFilter.series = "";
+  fillSelect(els.filterAuthor, authors, libFilter.author, "All authors");
+  fillSelect(els.filterSeries, series, libFilter.series, "All series");
 }
 // Reflect libView/libSearch/libFilter in the drawer controls.
 function updateLibControls() {
   els.libSearch.value = libSearch;
   els.viewToggle.textContent = libView.view === "table" ? "Table" : "Cover";
+  els.shelvesToggle.querySelectorAll("[data-shelves]").forEach((b) => b.classList.toggle("active", b.dataset.shelves === libView.shelves));
   els.sortToggle.querySelectorAll("[data-sort]").forEach((b) => b.classList.toggle("active", b.dataset.sort === libView.sort));
   els.sortDir.textContent = libView.dir === "desc" ? "Z → A" : "A → Z";
   // "series" groups by folder in a fixed order, so direction doesn't apply.
   els.sortDir.disabled = libView.sort === "series";
   if (els.filterAuthor) els.filterAuthor.value = libFilter.author;
-  if (els.filterGroup) els.filterGroup.value = libFilter.group;
+  if (els.filterSeries) els.filterSeries.value = libFilter.series;
   if (els.libFont) els.libFont.value = readerSettings.font;
 }
 function populateFontSelect() {
@@ -604,7 +664,7 @@ function populateFontSelect() {
   els.libFont.innerHTML = FONTS.map((f) => `<option value="${f.id}">${escapeHtml(f.label)}</option>`).join("");
   els.libFont.value = readerSettings.font;
 }
-function saveLibView() { localStorage.setItem("ebook-library.libview", JSON.stringify({ view: libView.view, sort: libView.sort, dir: libView.dir })); }
+function saveLibView() { localStorage.setItem("ebook-library.libview", JSON.stringify({ view: libView.view, sort: libView.sort, dir: libView.dir, shelves: libView.shelves })); }
 
 const MORE_ICON = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="19" cy="12" r="2" /></svg>';
 function bookActionsButton(book, extraClass = "") {
@@ -679,6 +739,9 @@ function openBookActions(book, mode = "maintenance") {
   els.bookActionDelete.disabled = false;
   renderClubPanel(book);
   renderClubAction(book);
+  closeEditPanel();
+  // Both copies of a club book have to stay identical.
+  els.bookActionEdit.classList.toggle("hidden", !!book.club_id);
   // Focus the title, not a button: a focused first button gets the browser's
   // focus ring and looks unlike the buttons below it.
   openModal(els.bookActionsModal, els.bookActionsTitle);
@@ -708,6 +771,45 @@ els.bookActionDelete.addEventListener("click", async () => {
   const book = bookActionsBook;
   if (!book) return;
   if (await deleteBook(book, els.bookActionDelete)) closeBookActions();
+});
+// Edit Details changes the EPUB itself and re-files it to match, so readers
+// that sync the library see the same details.
+function closeEditPanel() {
+  els.bookEditPanel.classList.add("hidden");
+  els.bookEditPanel.innerHTML = "";
+}
+els.bookActionEdit.addEventListener("click", () => {
+  const book = bookActionsBook;
+  if (!book) return;
+  if (!els.bookEditPanel.classList.contains("hidden")) { closeEditPanel(); return; }
+  const field = (label, name, extra = "") =>
+    `<label>${label}<input data-edit="${name}" type="text" value="${escapeHtml(String(book[name] ?? ""))}" autocomplete="off"${extra}></label>`;
+  els.bookEditPanel.innerHTML = `<div class="staging-grid">${field("Title", "title")}${field("Author (Last, First)", "author")}` +
+    `${field("Series", "series", ' list="edit-series-options"')}${field("Book #", "series_index", ' inputmode="decimal"')}</div>` +
+    `<datalist id="edit-series-options">${knownSeriesNames().map((name) => `<option value="${escapeHtml(name)}"></option>`).join("")}</datalist>` +
+    `<div class="row"><button type="button" class="btn primary" data-edit-save>Save</button></div>`;
+  els.bookEditPanel.classList.remove("hidden");
+  const save = els.bookEditPanel.querySelector("[data-edit-save]");
+  save.addEventListener("click", async () => {
+    const changes = {};
+    els.bookEditPanel.querySelectorAll("[data-edit]").forEach((input) => {
+      if (input.value.trim() !== String(book[input.dataset.edit] ?? "").trim()) changes[input.dataset.edit] = input.value.trim();
+    });
+    if (!Object.keys(changes).length) { closeEditPanel(); return; }
+    // The server replaces a series and its number together.
+    if ("series" in changes || "series_index" in changes) {
+      for (const name of ["series", "series_index"]) changes[name] = els.bookEditPanel.querySelector(`[data-edit="${name}"]`).value.trim();
+    }
+    save.disabled = true;
+    try {
+      await api(`/api/book/${encodeURIComponent(book.id)}/details`, { method: "POST", body: JSON.stringify(changes) });
+      closeBookActions();
+      await loadLibrary();
+    } catch (e) {
+      alert("Couldn't save details: " + e.message);
+      save.disabled = false;
+    }
+  });
 });
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !els.bookActionsModal.classList.contains("hidden")) closeBookActions();
@@ -3167,6 +3269,11 @@ els.viewToggle.addEventListener("click", () => {
   libView.view = libView.view === "table" ? "cover" : "table";
   saveLibView(); updateLibControls(); renderSections();
 });
+els.shelvesToggle.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-shelves]"); if (!b) return;
+  libView.shelves = b.dataset.shelves;
+  saveLibView(); updateLibControls(); renderSections();
+});
 els.sortToggle.addEventListener("click", (e) => {
   const b = e.target.closest("[data-sort]"); if (!b) return;
   // Re-clicking the active sort flips direction; picking a new one starts at A→Z.
@@ -3180,11 +3287,9 @@ els.sortDir.addEventListener("click", () => {
 });
 els.libFont.addEventListener("change", () => setReaderFont(els.libFont.value));
 els.filterAuthor.addEventListener("change", () => { libFilter.author = els.filterAuthor.value; renderSections(); });
-els.filterGroup.addEventListener("change", () => { libFilter.group = els.filterGroup.value; renderSections(); });
-els.clearFilters.addEventListener("click", () => {
-  libSearch = ""; libFilter = { author: "", group: "" };
-  els.libSearch.value = ""; updateLibControls(); renderSections();
-});
+els.filterSeries.addEventListener("change", () => { libFilter.series = els.filterSeries.value; renderSections(); });
+els.clearFilters.addEventListener("click", clearSearchAndFilters);
+els.resultsClear.addEventListener("click", clearSearchAndFilters);
 
 els.refreshLibrary.addEventListener("click", async () => {
   els.refreshLibrary.disabled = true;
@@ -3298,7 +3403,7 @@ updateLibControls();
 applyReaderTheme();
 loadIrcStatus().then(loadStaging);
 loadLibrary();
-initJournals({ books: () => allBooks, visit: visitPassage, isHome: libIsHome, layout: () => libView.view });
+initJournals({ books: () => allBooks, visit: visitPassage, isHome: libIsHome, layout: () => libView.view, shelvesOf });
 store.subscribe(onJournalChange);
 checkForAppUpdate();
 

@@ -309,6 +309,12 @@ export function removeFromJournal(passageId, journalId) {
 export function nameKey(name) {
   return String(name || "").trim().replace(/\s+/g, " ").replace(/^the\s+/i, "").replace(/,\s*the$/i, "").toLowerCase();
 }
+// Identity of an author however the name is ordered or punctuated, so
+// "Neal Stephenson" in an older passage is still "Stephenson, Neal". Compares
+// the words in any order; library.py (author_key) does the same job.
+export function authorKey(name) {
+  return String(name || "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).sort().join(" ");
+}
 // Older shells can serve a library listing with no `key`; fall back to the
 // same title+author form the server uses for a book with no identifier.
 export function bookKey(book) {
@@ -323,7 +329,7 @@ export function bookSeries(book) {
   const series = String(book?.series || "").trim();
   if (series) return series;
   const group = String(book?.group || "").trim();
-  if (group && group !== "Library" && nameKey(group) !== nameKey(book.author)) return group;
+  if (group && group !== "Library" && authorKey(group) !== authorKey(book.author)) return group;
   return "";
 }
 export function sourceMatches(source, book) {
@@ -332,11 +338,11 @@ export function sourceMatches(source, book) {
   const wanted = nameKey(source.name);
   if (!wanted) return false;
   if (source.type === "series") return nameKey(bookSeries(book)) === wanted;
-  if (source.type === "author") return nameKey(book.author) === wanted;
+  if (source.type === "author") return authorKey(book.author) === authorKey(source.name);
   return false;
 }
 export function sourceKey(source) {
-  return source.type === "book" ? `book:${source.book_key}` : `${source.type}:${nameKey(source.name)}`;
+  return source.type === "book" ? `book:${source.book_key}` : `${source.type}:${source.type === "author" ? authorKey(source.name) : nameKey(source.name)}`;
 }
 export function journalCovers(j, book) {
   return (j.sources || []).some((s) => s.enabled !== false && sourceMatches(s, book));
@@ -371,7 +377,7 @@ export function sourceMatchesPassage(source, p) {
   const wanted = nameKey(source.name);
   if (!wanted) return false;
   if (source.type === "series") return nameKey(s.series) === wanted;
-  if (source.type === "author") return nameKey(s.author) === wanted;
+  if (source.type === "author") return authorKey(s.author) === authorKey(source.name);
   return false;
 }
 // Passages a source would bring into a journal that aren't in it yet.

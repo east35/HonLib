@@ -11,7 +11,7 @@ function plural(n, word) { return `${n} ${word}${n === 1 ? "" : "s"}`; }
 // What the app supplies: the library's books, how to open a book at a passage,
 // whether the home page is showing (the Journals shelf belongs only there), and
 // which layout the library is in ("cover" or "table").
-let host = { books: () => [], visit: () => {}, isHome: () => true, layout: () => "cover" };
+let host = { books: () => [], visit: () => {}, isHome: () => true, layout: () => "cover", shelvesOf: () => [] };
 
 const els = {
   section: $("#journals-section"), shelf: $("#journals"), newJournal: $("#journal-new"),
@@ -263,8 +263,8 @@ function shelfRow(id, name, kind, count, unfiled = false) {
   return tr;
 }
 function journalRow(j) { return shelfRow(j.id, j.name, "Journal", journalCount(j)); }
-// The one library shelf (a folder: a series or an author) a journal belongs on:
-// the shelf every one of its sources resolves to. A journal drawing on several
+// The one library shelf (a series or an author, whichever the library is sorted
+// by) a journal belongs on: the shelf every one of its sources resolves to. A journal drawing on several
 // shelves, or on books no longer in the library, has none.
 function shelfOf(j, books) {
   const sources = j.sources || [];
@@ -273,7 +273,7 @@ function shelfOf(j, books) {
   for (const source of sources) {
     const matched = books.filter((b) => store.sourceMatches(source, b));
     if (!matched.length) return null;
-    for (const b of matched) groups.add(b.group || "Library");
+    for (const b of matched) for (const name of host.shelvesOf(b)) groups.add(name);
   }
   return groups.size === 1 ? [...groups][0] : null;
 }
@@ -300,7 +300,7 @@ export function renderShelf() {
 }
 // Journals also sit on the library shelf they belong to, wherever shelves are
 // drawn (the home page, and results grouped by series) and in either layout.
-// The app renders the shelves, tagging each with its folder; this adds the
+// The app renders the shelves, tagging each with its name; this adds the
 // journals to them: a card among the covers, or a row in the table.
 function renderGroupJournals() {
   document.querySelectorAll(".book-group .journal-card, .book-group .journal-row").forEach((el) => el.remove());
@@ -609,7 +609,8 @@ function sourceChoices(type) {
   const seen = new Map();
   for (const b of books) {
     const name = type === "series" ? store.bookSeries(b) : String(b.author || "").trim();
-    if (name && !seen.has(store.nameKey(name))) seen.set(store.nameKey(name), name);
+    const key = type === "author" ? store.authorKey(name) : store.nameKey(name);
+    if (name && !seen.has(key)) seen.set(key, name);
   }
   return [...seen.values()].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" })).map((name) => [name, name]);
 }
@@ -618,7 +619,7 @@ function sourceChoices(type) {
 function sourceOptionsHtml(sources) {
   const taken = new Set(sources.map(store.sourceKey));
   const group = (type, label) => {
-    const choices = sourceChoices(type).filter(([value]) => !taken.has(type === "book" ? `book:${value}` : `${type}:${store.nameKey(value)}`));
+    const choices = sourceChoices(type).filter(([value]) => !taken.has(type === "book" ? `book:${value}` : store.sourceKey({ type, name: value })));
     return choices.length ? `<optgroup label="${label}">${choices.map(([value, text]) => `<option value="${esc(`${type}:${value}`)}">${esc(text)}</option>`).join("")}</optgroup>` : "";
   };
   return group("book", "Books") + group("series", "Series") + group("author", "Authors");

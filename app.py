@@ -20,7 +20,9 @@ import club
 import journal
 import library
 import progress
+import shelving
 import crosspoint_sync
+from shelving import folder_key as _folder_key, library_dir_for as _library_dir_for, safe_name as _safe_name
 import web_bundle
 from acquisition.sites import find_site
 
@@ -208,6 +210,13 @@ def _crosspoint_sync_book(document_id):
                 matches.append((book, path))
         except (OSError, ValueError):
             continue
+    if not matches:
+        # The reader may still hold the copy from before HonLib moved or edited it.
+        try:
+            path, book = _book_path_by_id(progress.moved_document(document_id) or "")
+            return book, path
+        except (OSError, ValueError):
+            return None
     # An ambiguous filename must never send the progress of the wrong book.
     return matches[0] if len(matches) == 1 else None
 
@@ -300,8 +309,18 @@ def current_staging_folder():
     return STAGING_FOLDER
 
 
+def _current_book_id(book_id):
+    """Follow a book that has moved, for a device still using its old id. An id
+    that belongs to a book in the library is never redirected."""
+    moved = progress.moved_book(book_id)
+    if moved == book_id:
+        return book_id
+    ids = {book["id"] for book in library.scan_library(current_library_folder(), use_cache=True)}
+    return moved if book_id not in ids and moved in ids else book_id
+
+
 def _book_path_by_id(book_id):
-    book = library.find_book_by_id(current_library_folder(), book_id)
+    book = library.find_book_by_id(current_library_folder(), _current_book_id(book_id))
     return library.resolve_book_path(current_library_folder(), book["path"]), book
 
 
@@ -348,82 +367,8 @@ def _staging_path_by_filename(filename):
     return path
 
 
-def _safe_name(value, fallback):
-    value = re.sub(r'[\\/:*?"<>|]+', " ", str(value or "").strip())
-    value = re.sub(r"\s+", " ", value).strip(" .")
-    return value or fallback
-
-
-# Folder identity used when filing an imported book. Case and a leading (or
-# trailing ", ") "The" are ignored, matching how the library sorts and how the
-# staging form's series autocomplete dedupes its suggestions.
-def _folder_key(name):
-    value = re.sub(r"\s+", " ", str(name or "").strip())
-    value = re.sub(r"^the\s+", "", value, flags=re.IGNORECASE)
-    value = re.sub(r",\s*the$", "", value, flags=re.IGNORECASE)
-    return value.casefold()
-
-
-def _library_dir_for(root, name):
-    """Reuse the folder this series/author is already filed under, if any.
-
-    Without this, the folder name is whatever string the importer typed, so
-    "Dark Tower" and "The Dark Tower" become separate directories -- and since
-    a book's group is its parent folder name, the series then splits into two
-    sections in the library. Case-insensitive filesystems (macOS) hide the
-    case-only half of this; the Linux container it runs on does not. Existing
-    folders are never renamed, only reused: matching is sorted so a library
-    that already holds a split keeps picking the same side of it.
-    """
-    key = _folder_key(name)
-    if not key:
-        return root / name
-    try:
-        entries = sorted(root.iterdir())
-    except OSError:
-        return root / name
-    for entry in entries:
-        if entry.is_dir() and _folder_key(entry.name) == key:
-            return entry
-    return root / name
-
-
-def _unique_destination(path):
-    if not path.exists():
-        return path
-    for i in range(2, 1000):
-        candidate = path.with_name(f"{path.stem} ({i}){path.suffix}")
-        if not candidate.exists():
-            return candidate
-    raise FileExistsError(path)
-
-
-def _format_series_index(value):
-    value = str(value or "").strip()
-    if not value:
-        return ""
-    try:
-        number = float(value)
-        if number.is_integer():
-            return f"{int(number):02d}"
-    except ValueError:
-        pass
-    return value.zfill(2) if value.isdigit() else value
-
-
 def _library_destination_for(path):
-    meta = library.read_book_metadata(path)
-    title = _safe_name(meta.get("title") or path.stem, "Untitled")
-    author = _safe_name(meta.get("author"), "Unknown Author")
-    series = _safe_name(meta.get("series"), "") if meta.get("series") else ""
-    series_index = _format_series_index(meta.get("series_index"))
-    root = Path(current_library_folder()).resolve()
-    if series:
-        prefix = f"{series_index} - " if series_index else ""
-        dest = _library_dir_for(root, series) / f"{prefix}{title}.epub"
-    else:
-        dest = _library_dir_for(root, author) / f"{title}.epub"
-    return _unique_destination(dest)
+    return shelving.destination_for(current_library_folder(), library.read_book_metadata(path))
 
 
 def _candidate_key(url):
@@ -786,7 +731,7 @@ def get_progress():
 @app.route("/api/progress", methods=["POST"])
 def post_progress():
     data = request.get_json(force=True) or {}
-    book_id = (data.get("book_id") or "").strip()
+    book_id = _current_book_id((data.get("book_id") or "").strip())
     if not book_id:
         return jsonify({"ok": False, "error": "book_id required"}), 400
     result = progress.update_book_progress(
@@ -802,7 +747,7 @@ def post_progress():
 @app.route("/api/progress/reset", methods=["POST"])
 def reset_progress():
     data = request.get_json(force=True) or {}
-    book_id = (data.get("book_id") or "").strip()
+    book_id = _current_book_id((data.get("book_id") or "").strip())
     if not book_id:
         return jsonify({"ok": False, "error": "book_id required"}), 400
     progress.reset_book_progress(book_id)
@@ -812,7 +757,7 @@ def reset_progress():
 @app.route("/api/bookmarks", methods=["POST"])
 def post_bookmark():
     data = request.get_json(force=True) or {}
-    book_id = (data.get("book_id") or "").strip()
+    book_id = _current_book_id((data.get("book_id") or "").strip())
     cfi = (data.get("cfi") or "").strip()
     if not book_id:
         return jsonify({"ok": False, "error": "book_id required"}), 400
@@ -1089,6 +1034,30 @@ def delete_book(book_id):
         "books": books,
         "groups": library.group_books(books),
     })
+
+
+@app.route("/api/book/<book_id>/details", methods=["POST"])
+def edit_book(book_id):
+    """Change a book's details in the EPUB itself and re-file it to match."""
+    data = request.get_json(silent=True) if request.is_json else None
+    if not isinstance(data, dict):
+        return jsonify({"ok": False, "error": "JSON request required"}), 415
+    changes = {k: str(data[k] or "").strip() for k in ("title", "author", "series", "series_index") if k in data}
+    if not changes or any(k in changes and not changes[k] for k in ("title", "author")):
+        return jsonify({"ok": False, "error": "Title and author are required"}), 400
+    try:
+        _, book = _book_path_by_id(book_id)
+    except (FileNotFoundError, ValueError):
+        return jsonify({"ok": False, "error": "Book not found"}), 404
+    if book.get("club_id"):
+        return jsonify({"ok": False, "error": "Book club copies have to stay identical, so they can't be edited"}), 409
+    try:
+        new_path = shelving.update_book(current_library_folder(), book["path"], changes)
+    except Exception as e:
+        library.refresh_library(current_library_folder())
+        return jsonify({"ok": False, "error": str(e)}), 500
+    _club_publish(library.refresh_library(current_library_folder()))
+    return jsonify({"ok": True, "id": library.book_id_for_relpath(new_path), "path": new_path})
 
 
 @app.route("/api/book/<book_id>/file")

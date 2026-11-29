@@ -28,7 +28,7 @@ async function captureAndStyle(page, name, book) {
   assert.equal(passage.source.book_key, book.key, `${name}: passage is not tied to its book's stable key`);
   assert.equal(passage.source.book_id, book.id);
   assert.equal(passage.source.title, BOOKS.first);
-  assert.equal(passage.source.author, "Ann Author");
+  assert.equal(passage.source.author, "Author, Ann");
   assert.equal(passage.source.series, "Wayfarers");
   assert.equal(passage.source.series_index, 1, `${name}: series index should be a number`);
   assert.equal(passage.source.chapter, "One");

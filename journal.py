@@ -25,6 +25,8 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+from library import author_key
+
 FORMAT_VERSION = 1
 KINDS = ("journals", "passages")
 
@@ -471,7 +473,7 @@ def book_series(book):
     if series:
         return series
     group = str(book.get("group") or "").strip()
-    if group and group != "Library" and name_key(group) != name_key(book.get("author")):
+    if group and group != "Library" and author_key(group) != author_key(book.get("author")):
         return group
     return ""
 
@@ -486,7 +488,7 @@ def source_matches(source, book):
     if kind == "series":
         return name_key(book_series(book)) == wanted
     if kind == "author":
-        return name_key(book.get("author")) == wanted
+        return author_key(book.get("author")) == author_key(source.get("name"))
     return False
 
 

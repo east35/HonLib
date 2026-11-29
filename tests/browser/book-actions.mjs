@@ -37,7 +37,7 @@ try {
   assert.equal(await modal.isVisible(), true, "ellipsis did not open book options");
   assert.deepEqual(
     await modal.locator(".book-actions-body button:not(.hidden)").allTextContents(),
-    ["Reset progress", "Delete book"],
+    ["Reset progress", "Edit Details", "Delete book"],
     "book options changed",
   );
 
@@ -47,15 +47,18 @@ try {
   const afterReset = await fetch(`${baseURL}/api/progress`).then((r) => r.json());
   assert.equal(afterReset.books[book.id], undefined, "reset option kept reading progress");
 
-  await page.evaluate(() => localStorage.setItem("ebook-library.libview", JSON.stringify({ view: "table", sort: "series", dir: "asc" })));
+  await page.evaluate(() => localStorage.setItem("ebook-library.libview", JSON.stringify({ view: "table", sort: "series", dir: "asc", shelves: "folding" })));
   await page.reload({ waitUntil: "networkidle" });
   const libraryRow = page.locator("#library .book-row");
+  assert.equal(await libraryRow.isVisible(), false, "folding shelves should start closed");
+  await page.locator("#library .shelf > summary").click();
+  await libraryRow.waitFor({ state: "visible" });
   assert.equal(await libraryRow.count(), 1, "unread book missing from table view");
   assert.equal(await libraryRow.locator("[data-book-actions]").count(), 1, "table overflow button was removed");
   await libraryRow.locator("[data-book-actions]").click();
   assert.deepEqual(
     await modal.locator(".book-actions-body button:not(.hidden)").allTextContents(),
-    ["Reset progress", "Delete book"],
+    ["Reset progress", "Edit Details", "Delete book"],
     "table book options changed",
   );
   await modal.locator("[data-close-book-actions]").click();
@@ -72,7 +75,7 @@ try {
   await libraryCard.click();
   assert.deepEqual(
     await modal.locator(".book-actions-body button:not(.hidden)").allTextContents(),
-    ["Read", "Remove"],
+    ["Read", "Edit Details", "Remove"],
     "unread cover choices changed",
   );
   page.once("dialog", (dialog) => dialog.accept());
