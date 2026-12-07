@@ -1786,11 +1786,19 @@ function applyReaderTheme() {
   const fontPx = computeReaderFontSize();
   const font = currentReaderFont();
   readerView.renderer.setStyles?.(`
+    @namespace xhtml url("http://www.w3.org/1999/xhtml");
     ${font.face}
     html{font-size:${fontPx}px!important;color-scheme:${dark ? "dark" : "light"};background:${dark ? "#000" : "#fff"}!important;color:${dark ? "#fff" : "#000"}!important}
     html,body,body *{-webkit-font-smoothing:antialiased!important;-moz-osx-font-smoothing:grayscale!important;text-rendering:optimizeLegibility!important;font-smooth:always}
     body{font-family:${font.stack}!important;font-size:1rem!important;line-height:${READER_LINE_HEIGHT}!important;background:${dark ? "#000" : "#fff"}!important;color:${dark ? "#fff" : "#000"}!important}
     body *{font-family:${font.stack}!important}
+    /* EPUB text can specify its own colors on headings, spans, and other
+       descendants. Apply the dark palette to HTML content, leaving artwork
+       such as SVG with its own colors. */
+    ${dark ? `
+      body xhtml|*{color:inherit!important;background-color:transparent!important}
+      body xhtml|a:any-link{color:#9ecbff!important}
+    ` : ""}
     /* Normalize the book's own font sizes to rem so the measure-based scaling
        actually governs the type; otherwise books with absolute px/pt sizes
        ignore the root font-size and the +/- stepper appears to do nothing. */
@@ -1803,7 +1811,7 @@ function applyReaderTheme() {
        anchor from hanging indents (margin-left + negative text-indent), pulling
        the first line outside the column, where pagination clips it. */
     p{margin-top:0!important;margin-bottom:1em!important}
-    a{color:${dark ? "#9ecbff" : "#0645ad"}}
+    ${dark ? "" : "a{color:#0645ad}"}
     ${highlightRules(dark)}
   `);
   requestAnimationFrame(() => readerView?.renderer?.render?.());

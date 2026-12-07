@@ -72,7 +72,10 @@ NAV = """<?xml version="1.0" encoding="UTF-8"?>
 DOCUMENT = """<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE html>
 <html xmlns="http://www.w3.org/1999/xhtml">
-<head><title>{title}</title></head>
+<head>
+  <title>{title}</title>
+  <style>.chapter-heading {{ color: #000; background-color: #eee; }}</style>
+</head>
 <body>
 {heading}
 {paragraphs}
@@ -90,7 +93,10 @@ PARAGRAPH = (
 
 
 def document(title, anchor, paragraphs=40):
-    heading = f'<h1 id="{anchor}">{title}</h1>' if anchor else ""
+    heading = (
+        f'<h1 id="{anchor}" class="chapter-heading"><span style="color: #123">{title}</span></h1>'
+        if anchor else ""
+    )
     body = "\n".join(
         PARAGRAPH.format(id=f"{anchor or 'cont'}-p{n}", title=title, n=n)
         for n in range(paragraphs)
