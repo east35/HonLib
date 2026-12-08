@@ -15,6 +15,7 @@ const els = {
   appUpdate: $("#app-update"), appUpdateMessage: $("#app-update-message"), appUpdateApply: $("#app-update-apply"), appUpdateDismiss: $("#app-update-dismiss"),
   openMenu: $("#open-menu"), drawer: $("#drawer"), libSearch: $("#lib-search"), viewToggle: $("#view-toggle"), sortToggle: $("#sort-toggle"), sortDir: $("#sort-dir"), filterAuthor: $("#filter-author"), filterSeries: $("#filter-series"), clearFilters: $("#clear-filters"), libFont: $("#lib-font"),
   bookActionsModal: $("#book-actions-modal"), bookActionsTitle: $("#book-actions-title"), bookActionReset: $("#book-action-reset"), bookActionDelete: $("#book-action-delete"),
+  clubPageReaders: $("#club-page-readers"),
   reader: $("#reader"), viewer: $("#epub-viewer"), readerLoading: $("#reader-loading"), readerClose: $("#reader-close"), tocView: $("#toc-view"), tocList: $("#toc-list"), tocLocation: $("#toc-location"), tocBack: $("#toc-back"), tocToggle: $("#toc-toggle"), tocContentsTab: $("#toc-contents-tab"), tocBookmarksTab: $("#toc-bookmarks-tab"), bookmarksList: $("#bookmarks-list"), bookmarkToggle: $("#bookmark-toggle"), readerTheme: $("#reader-theme"), readerFullscreen: $("#reader-fullscreen"), readerSpread: $("#reader-spread"), readerColumns: $("#reader-columns"), readerProgressToggle: $("#reader-progress-toggle"), readerProgress: $("#reader-progress"), readerProgressTrack: $("#reader-progress-track"), readerProgressFill: $("#reader-progress-fill"), readerProgressSegments: $("#reader-progress-segments"), readerProgressLabel: $("#reader-progress-label"), readerProgressCycle: $("#reader-progress-cycle"), sizeToggle: $("#reader-size"), readerFonts: $("#reader-fonts"), readerRefresh: $("#reader-refresh"), readerRefreshPanel: $("#reader-refresh-panel"), readerRefreshSlider: $("#reader-refresh-slider"), readerRefreshValue: $("#reader-refresh-value"), readerCollapse: $("#reader-collapse"), dictPopover: $("#dict-popover"), passageSheet: $("#passage-sheet"), tocPassagesTab: $("#toc-passages-tab"), passagesPanel: $("#passages-panel"), passagesList: $("#passages-list"), passagesScopeBook: $("#passages-scope-book"), passagesScopeJournal: $("#passages-scope-journal"), passagesSearch: $("#passages-search"), passagesTag: $("#passages-tag"), visitBar: $("#visit-bar"), visitLabel: $("#visit-label"), visitBack: $("#visit-back"), visitPlace: $("#visit-place"), hitLeft: $("#reader-hit-left"), hitCenter: $("#reader-hit-center"), hitRight: $("#reader-hit-right"), hitBack: $("#reader-hit-back"), hitMenu: $("#reader-hit-menu"),
 };
 
@@ -859,6 +860,84 @@ function clubBookOf(book) {
   }
   return null;
 }
+
+let clubPositions = [];
+let clubPositionsRequest = null;
+let clubPositionsTimer = null;
+const clubReaderNames = new Intl.ListFormat("en");
+
+function updateClubPageReaders(view) {
+  const label = els.clubPageReaders;
+  if (!label) return;
+  const { range, section } = view?.lastLocation || {};
+  const names = range ? clubPositions.filter(({ cfi }) => {
+    try {
+      const position = view.resolveCFI(cfi);
+      if (position.index !== section?.current) return false;
+      // A saved web position is a range for the partner's whole page. Its
+      // start identifies their place even when their page breaks differ.
+      const place = position.anchor(range.startContainer.ownerDocument);
+      if (!range.isPointInRange(place.startContainer, place.startOffset)) return false;
+      // Adjacent pages can share a boundary. Count it only on the page that
+      // starts there; a collapsed visible range can still show an image.
+      return range.collapsed || place.startContainer !== range.endContainer || place.startOffset !== range.endOffset;
+    } catch {
+      return false;
+    }
+  }).map(({ name }) => name) : [];
+  const text = names.length ? `${clubReaderNames.format(names)} ${names.length === 1 ? "is" : "are"} on this page` : "";
+  if (label.textContent !== text) label.textContent = text;
+  label.title = text;
+  label.classList.toggle("hidden", !text);
+  if (!text) return;
+
+  const doc = range.startContainer.ownerDocument;
+  const frame = doc.defaultView?.frameElement;
+  if (!frame || !doc.body) return;
+  const frameLeft = frame.getBoundingClientRect().left;
+  const viewer = els.viewer.getBoundingClientRect();
+  const renderer = view.renderer;
+  const pageWidth = renderer.scrollProp === "scrollLeft" && !renderer.scrolled ? renderer.size : viewer.width;
+  const pageLeft = viewer.left + (viewer.width - pageWidth) / 2;
+  const pageRight = pageLeft + pageWidth;
+  let textLeft = pageRight;
+  // The document spans the whole section. A column's midpoint distinguishes
+  // visible columns from slivers of adjacent pages at the edges of the viewer.
+  for (const rect of doc.body.getClientRects()) {
+    const columnLeft = frameLeft + rect.left;
+    const center = columnLeft + rect.width / 2;
+    if (rect.width && center >= pageLeft && center < pageRight) textLeft = Math.min(textLeft, columnLeft);
+  }
+  label.style.paddingLeft = `${textLeft < pageRight ? Math.max(0, textLeft - viewer.left) : 0}px`;
+}
+
+function stopClubPositions() {
+  clubPositionsRequest?.abort();
+  clubPositionsRequest = null;
+  clearTimeout(clubPositionsTimer);
+  clubPositions = [];
+  updateClubPageReaders(null);
+}
+
+function watchClubPositions(book, view) {
+  if (!els.clubPageReaders || !(book.club_id || clubBookOf(book))) return;
+  const request = new AbortController();
+  clubPositionsRequest = request;
+  const refresh = async () => {
+    try {
+      const data = await api(`/api/book/${encodeURIComponent(book.id)}/club/positions`, { signal: request.signal });
+      if (request.signal.aborted) return;
+      clubPositions = data.positions || [];
+      updateClubPageReaders(view);
+    } catch {
+      // A network interruption can leave the last known positions in place.
+    } finally {
+      if (!request.signal.aborted) clubPositionsTimer = setTimeout(refresh, 15000);
+    }
+  };
+  refresh();
+}
+
 function clubBookTitle(club, clubId) {
   const b = club.books.find((x) => x.club_id === clubId);
   return b ? b.title : "";
@@ -1171,6 +1250,7 @@ function awaitViewerSize(timeout = 2000) {
 }
 async function openReader(book, nextVisit = null) {
   readerReady = false;
+  stopClubPositions();
   visit = nextVisit;
   lastRelocateMarker = null;
   pageTurnsSinceRefresh = 0;
@@ -1198,7 +1278,7 @@ async function openReader(book, nextVisit = null) {
   // Opening + parsing a book can take a few seconds; show a loading overlay so
   // the reader isn't just a blank screen until the first page renders.
   els.readerLoading.textContent = "Loading…"; els.readerLoading.classList.remove("hidden");
-  els.viewer.innerHTML = ""; els.tocList.innerHTML = ""; els.bookmarksList.innerHTML = ""; closeTocView();
+  els.tocList.innerHTML = ""; els.bookmarksList.innerHTML = ""; closeTocView();
   currentLocation = { fraction: 0, tocHref: null, cfi: null, label: "Bookmark", sectionIndex: 0, timeSection: null, timeTotal: null };
   sectionFractions = []; chapters = []; bookMinutes = 0; progressSegments = [];
   if (els.readerProgressSegments) els.readerProgressSegments.innerHTML = "";
@@ -1240,6 +1320,7 @@ async function openReader(book, nextVisit = null) {
       timeTotal: Number.isFinite(loc.time?.total) ? loc.time.total : null,
     };
     updateProgressUI();
+    updateClubPageReaders(e.currentTarget);
     updateBookmarkButton();
     if (!els.tocView.classList.contains("hidden")) updateTocView();
     if (readerReady && !visit) await saveBookProgress(book, loc.cfi || null, loc.fraction || 0);
@@ -1275,6 +1356,7 @@ async function openReader(book, nextVisit = null) {
     else els.readerLoading.textContent = "Couldn't open this book.";
     return;
   }
+  watchClubPositions(book, readerView);
   ownPageTurns(readerView.renderer);
   readerView.renderer.addEventListener("scroll", keepThePage);
   // An older shell can serve a library listing that predates book keys. The
@@ -1419,7 +1501,7 @@ function openTocView(tab = "contents") {
   else els.tocList.scrollTop = 0;
 }
 function closeTocView() { els.tocView.classList.add("hidden"); setPassagesPolling(false); }
-function closeReader() { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); if (readerView) { readerView.close(); readerView.remove(); } readerView = null; currentBook = null; visit = null; lastRelocateMarker = null; pageTurnsSinceRefresh = 0; clearTimeout(refreshFlashTimer); els.reader.classList.remove("refresh-inverted"); closeTocView(); closeReaderPopups(); closeReaderSheets(); pendingSelection = null; heldTint = null; settledStart = null; carrying = false; pressed = null; sheetSpan = null; markRects.clear(); tints.clear(); drawnMarks.clear(); updateVisitBar(); els.reader.classList.add("hidden"); document.body.classList.remove("reader-open"); loadLibrary(); }
+function closeReader() { stopClubPositions(); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); if (readerView) { readerView.close(); readerView.remove(); } readerView = null; currentBook = null; visit = null; lastRelocateMarker = null; pageTurnsSinceRefresh = 0; clearTimeout(refreshFlashTimer); els.reader.classList.remove("refresh-inverted"); closeTocView(); closeReaderPopups(); closeReaderSheets(); pendingSelection = null; heldTint = null; settledStart = null; carrying = false; pressed = null; sheetSpan = null; markRects.clear(); tints.clear(); drawnMarks.clear(); updateVisitBar(); els.reader.classList.add("hidden"); document.body.classList.remove("reader-open"); loadLibrary(); }
 function saveReaderSettings() { localStorage.setItem("ebook-library.reader", JSON.stringify(readerSettings)); }
 // Measure a font's average glyph advance once (it never changes for a face), so
 // we can solve for the font size that yields a given characters-per-line measure.

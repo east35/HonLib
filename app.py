@@ -733,7 +733,8 @@ def reset_progress():
     book_id = (data.get("book_id") or "").strip()
     if not book_id:
         return jsonify({"ok": False, "error": "book_id required"}), 400
-    progress.reset_book_progress(book_id)
+    if progress.reset_book_progress(book_id) and club.enabled() and _is_club_book(book_id):
+        _club_publish()
     return jsonify({"ok": True, "book_id": book_id})
 
 
@@ -1043,16 +1044,20 @@ def book_cover(book_id):
 
 # ---- Book club -------------------------------------------------------------
 
+_club_progress_lock = threading.Lock()
+
+
 def _club_publish(books=None):
     """Share this member's place in their club books (see club.py)."""
     if not club.enabled():
         return
     root = current_library_folder()
     try:
-        if books is None:
-            books = library.scan_library(root, use_cache=True)
-        club.publish_progress(books, progress.load_progress().get("books", {}),
-                              lambda book: library.resolve_book_path(root, book["path"]))
+        with _club_progress_lock:
+            if books is None:
+                books = library.scan_library(root, use_cache=True)
+            club.publish_progress(books, progress.load_progress().get("books", {}),
+                                  lambda book: library.resolve_book_path(root, book["path"]))
     except Exception as e:
         app.logger.warning("book club: could not publish progress: %s", e)
 
@@ -1107,6 +1112,21 @@ def club_state():
     # Which local book is which club book, so the app can badge its cards.
     data["local"] = {b["club_id"]: b["id"] for b in library.scan_library(current_library_folder(), use_cache=True) if b.get("club_id")}
     return jsonify(data)
+
+
+@app.route("/api/book/<book_id>/club/positions")
+def book_club_positions(book_id):
+    positions = []
+    if club.enabled():
+        try:
+            book = library.find_book_by_id(current_library_folder(), book_id)
+        except FileNotFoundError:
+            return jsonify({"ok": False, "error": "Book not found"}), 404
+        if book.get("club_id"):
+            positions = club.reader_positions(book["club_id"])
+    response = jsonify({"positions": positions})
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @app.route("/api/book/<book_id>/club", methods=["POST"])

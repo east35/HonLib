@@ -159,6 +159,7 @@ def _entry_for(book, path, saved):
         "series": book.get("series"),
         "series_index": book.get("series_index"),
         "percent": percent,
+        "cfi": saved.get("cfi"),
         "chapter": index,
         "chapter_label": chapters[index]["label"] if index is not None and index < len(chapters) else None,
         "chapter_count": len(chapters),
@@ -201,6 +202,17 @@ def _member_progress(member):
     data = _read_json(CLUB_DIR / "progress" / f"{member}.json") or {}
     books = data.get("books")
     return books if isinstance(books, dict) else {}
+
+
+def reader_positions(club_id):
+    """Partners with an exact saved EPUB position in this club book."""
+    positions = []
+    for member in partners():
+        entry = _member_progress(member).get(club_id) or {}
+        cfi = entry.get("cfi")
+        if isinstance(cfi, str) and cfi.startswith("epubcfi("):
+            positions.append({"name": display_name(member), "cfi": cfi})
+    return positions
 
 
 # ---- What the app shows ----------------------------------------------------

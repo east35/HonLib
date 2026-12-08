@@ -13,6 +13,9 @@
 .book-group{grid-column:1/-1;margin:0 0 28px}.group-grid{grid-template-columns:repeat(auto-fill,minmax(160px,1fr))}
 .theme-toggle{height:46px}.theme-toggle button{display:inline-flex;align-items:center;justify-content:center;width:46px;padding:0}.theme-toggle svg{width:18px;height:18px}.icon-btn{width:46px;height:46px;display:flex;align-items:center;justify-content:center;padding:0}.icon-btn svg{width:24px;height:24px;display:block}.modal-body h4{margin:0 0 10px;font-size:18px}.modal-divider{border-top:2px solid var(--fg);margin:22px 0}
 .foliate-reader{display:block;width:100%;height:100%}
+#epub-viewer{position:relative}
+.club-page-readers{position:absolute;z-index:2;top:0;left:0;right:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 8px 0 0;background:#000;color:#fff;text-align:left;font-size:12px;line-height:18px;pointer-events:none}
+.reader[data-reader-theme="dark"] .club-page-readers{background:#fff;color:#000}
 .reader-loading{position:absolute;inset:0;z-index:40;display:flex;align-items:center;justify-content:center;background:var(--bg);color:var(--fg);font-size:17px;font-weight:800}.reader[data-reader-theme="dark"] .reader-loading{background:#000;color:#fff}
 /* Bottom reading-progress readout: an optional label row above either a single
    chapter bar or a per-chapter segmented book bar. The whole block is
