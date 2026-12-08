@@ -185,6 +185,31 @@ class TwoMemberTests(ClubTestCase):
         self.assertEqual(saga["members"]["jim"]["position"], 2)
         self.assertEqual(saga["members"]["morgan"]["position"], 0)
 
+    def test_reader_positions_share_only_the_other_members_exact_place_in_this_book(self):
+        self.stage("jim")
+        with self.as_member("jim"):
+            self.import_staged("download.epub", book_club=True)
+            mine = self.library_book("jim")
+            self.client.post("/api/progress", json={"book_id": mine["id"], "cfi": CFI_THREE, "percent": 0.8})
+        with self.as_member("morgan") as paths:
+            self.client.get("/api/library")
+            hers = self.library_book("morgan")
+            self.client.post("/api/progress", json={"book_id": hers["id"], "cfi": CFI_ONE, "percent": 0.1})
+            url = f"/api/book/{hers['id']}/club/positions"
+            self.assertEqual(self.client.get(url).get_json(), {"positions": [{"name": "Jim", "cfi": CFI_THREE}]})
+
+            make_epub(paths["books"] / "private.epub", identifier="urn:private")
+            private = next(b for b in library.refresh_library(paths["books"]) if not b["club_id"])
+            self.assertEqual(self.client.get(f"/api/book/{private['id']}/club/positions").get_json(), {"positions": []})
+        with self.as_member("jim"):
+            self.client.post("/api/progress/reset", json={"book_id": mine["id"]})
+        with self.as_member("morgan"):
+            self.assertEqual(self.client.get(url).get_json(), {"positions": []})
+        with self.as_member("jim"):
+            self.client.post("/api/progress", json={"book_id": mine["id"], "percent": 0.5})
+        with self.as_member("morgan"):
+            self.assertEqual(self.client.get(url).get_json(), {"positions": []})
+
     def test_positions_compare_across_books_of_a_series(self):
         self.stage("jim", "one.epub", identifier="urn:saga:1")
         self.stage("jim", "two.epub", identifier="urn:saga:2")
