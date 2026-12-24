@@ -12,7 +12,7 @@
     "test:shell-contract": "bash scripts/test-reader.sh shell-contract.mjs",
     "test:update-notice": "bash scripts/test-reader.sh update-notice.mjs",
     "test:book-actions": "bash scripts/test-reader.sh book-actions.mjs",
-    "test:journal": "HONLIB_TEST_SERIES=1 bash scripts/test-reader.sh annotations.mjs journals.mjs journal-visit.mjs"
+    "test:journal": "HONLIB_TEST_SERIES=1 bash scripts/test-reader.sh annotations.mjs journals.mjs journal-visit.mjs club-journal.mjs"
   },
   "devDependencies": {
     "playwright": "1.58.2"

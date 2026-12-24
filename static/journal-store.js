@@ -56,6 +56,8 @@ const KINDS = ["journals", "passages"];
 const POLL_MS = 4000;
 
 const docs = { journals: new Map(), passages: new Map() };
+let clubJournals = new Map(), clubPassages = new Map(), clubOwn = {}, clubMe = "";
+let clubSnapshot = "";
 // kind/id -> the latest unsent version of that document.
 const outbox = new Map();
 // kind/id -> { doc, reason }: what the server would not take. Kept here, shown
@@ -97,7 +99,14 @@ const transport = {
     const res = await fetch(`/api/journal/sync${since ? `?since=${encodeURIComponent(since)}` : ""}`, { cache: "no-store" });
     if (res.status === 401) { window.location.href = "/login"; return new Promise(() => {}); }
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return res.json();
+    const data = await res.json();
+    if (data.offline === false && !("club_journal" in data)) {
+      try {
+        const shared = await fetch("/api/club/journal", { cache: "no-store" });
+        if (shared.ok) data.club_journal = await shared.json();
+      } catch {}
+    }
+    return data;
   },
   // Resolves to { doc } when the server took a position on the write: `doc` is
   // the version it now holds. Resolves to { rejected: true, reason } when it
@@ -263,6 +272,18 @@ export function sync() {
       const data = await transport.pull(cursor);
       if (data.full) { forgetMissing(data); changed = true; }
       for (const kind of KINDS) for (const doc of data[kind] || []) if (adopt(kind, doc)) changed = true;
+      if ("club_journal" in data) {
+        const snapshot = JSON.stringify(data.club_journal);
+        if (snapshot !== clubSnapshot) {
+          const shared = data.club_journal || {};
+          clubJournals = new Map((shared.journals || []).map((j) => [j.id, j]));
+          clubPassages = new Map((shared.passages || []).map((p) => [p.id, p]));
+          clubOwn = shared.own || {};
+          clubMe = shared.me || "";
+          clubSnapshot = snapshot;
+          changed = true;
+        }
+      }
       if (data.cursor) cursor = data.cursor;
       if (!loaded) { loaded = true; changed = true; }
       if (failed) { failed = false; changed = true; }
@@ -329,6 +350,7 @@ function nowAfter(previous) {
   return new Date(Math.max(now, last + 1)).toISOString();
 }
 function write(kind, doc) {
+  if (doc.id.startsWith("club-")) return null;
   const current = docs[kind].get(doc.id);
   const next = { ...doc, v: doc.v || FORMAT_VERSION, updated: nowAfter(current?.updated), device: device() };
   if (!next.created) next.created = next.updated;
@@ -347,12 +369,14 @@ export function saveJournal(doc) { return write("journals", doc); }
 export function newId() { return uuid(); }
 
 function live(kind) { return [...docs[kind].values()].filter((d) => !d.deleted); }
+export function personalJournals() { return journals().filter((j) => !j.club_id); }
 export function journals() {
-  return live("journals").sort((a, b) => String(a.name || "").localeCompare(String(b.name || ""), undefined, { sensitivity: "base", numeric: true }));
+  return [...live("journals"), ...clubJournals.values()].sort((a, b) => String(a.name || "").localeCompare(String(b.name || ""), undefined, { sensitivity: "base", numeric: true }));
 }
-export function journal(id) { const d = docs.journals.get(id); return d && !d.deleted ? d : null; }
+export function journal(id) { const d = clubJournals.get(id) || docs.journals.get(id); return d && !d.deleted ? d : null; }
 export function passages() { return live("passages"); }
-export function passage(id) { const d = docs.passages.get(id); return d && !d.deleted ? d : null; }
+export function passage(id) { const d = clubPassages.get(id) || docs.passages.get(id); return d && !d.deleted ? d : null; }
+export function passageAuthor(p) { return p.club_author || (clubJournalOf(p) ? clubMe : ""); }
 
 export function createJournal(name, sources = []) {
   return saveJournal({ id: uuid(), deleted: false, name: String(name || "").trim() || "Journal", cover: null, sources });
@@ -383,20 +407,36 @@ export function updateJournal(id, changes) {
 // stay in a journal after its source is turned off. Ids of journals that have
 // since been deleted are ignored rather than cleaned up, so deleting a journal
 // is one write, not one per passage.
-export function journalIdsOf(p) { return (p.journals || []).filter((id) => journal(id)); }
+function clubJournalOf(p) {
+  const clubId = clubOwn[p.id] || p.source?.club_id;
+  const j = clubJournals.get(`club-${clubId}`);
+  return j && j.sources[0].book_key === p.source?.book_key ? j : null;
+}
+export function journalIdsOf(p) {
+  const ids = (p.journals || []).filter((id) => journal(id) && !clubJournals.has(id));
+  const shared = clubJournalOf(p);
+  return shared ? [...ids, shared.id] : ids;
+}
 export function isUnfiled(p) { return journalIdsOf(p).length === 0; }
-export function passagesInJournal(id) { return passages().filter((p) => (p.journals || []).includes(id)); }
+export function passagesInJournal(id) {
+  const all = clubJournals.has(id) ? [...passages(), ...clubPassages.values()] : passages();
+  return all.filter((p) => journalIdsOf(p).includes(id));
+}
 export function unfiledPassages() { return passages().filter(isUnfiled); }
 export function passagesForBook(bookKey) { return passages().filter((p) => p.source?.book_key === bookKey); }
+export function partnerPassagesForBook(book) {
+  const j = clubJournalForBook(book);
+  return j ? [...clubPassages.values()].filter((p) => p.source.club_id === j.club_id) : [];
+}
 export function addToJournal(passageId, journalId) {
   const p = passage(passageId);
-  if (!p || (p.journals || []).includes(journalId)) return p;
-  return savePassage({ ...p, journals: [...journalIdsOf(p), journalId] });
+  if (!p || clubJournals.has(journalId) || (p.journals || []).includes(journalId)) return p;
+  return savePassage({ ...p, journals: [...journalIdsOf(p).filter((id) => !clubJournals.has(id)), journalId] });
 }
 export function removeFromJournal(passageId, journalId) {
   const p = passage(passageId);
-  if (!p) return null;
-  return savePassage({ ...p, journals: journalIdsOf(p).filter((id) => id !== journalId) });
+  if (!p || clubJournals.has(journalId)) return null;
+  return savePassage({ ...p, journals: (p.journals || []).filter((id) => id !== journalId && journal(id)) });
 }
 
 // ---- sources -------------------------------------------------------------
@@ -444,18 +484,22 @@ export function sourceKey(source) {
   return source.type === "book" ? `book:${source.book_key}` : `${source.type}:${source.type === "author" ? authorKey(source.name) : nameKey(source.name)}`;
 }
 export function journalCovers(j, book) {
+  if (j.club_id && book && "club_id" in book) return j.club_id === book.club_id;
   return (j.sources || []).some((s) => s.enabled !== false && sourceMatches(s, book));
 }
 export function journalsCovering(book) { return journals().filter((j) => journalCovers(j, book)); }
+export function clubJournalForBook(book) {
+  return [...clubJournals.values()].find((j) => journalCovers(j, book)) || null;
+}
 // Where a new passage from this book is filed: every journal that covers the
 // book, with no prompt. The very first highlight of all creates "My First
 // Journal" for its book. Otherwise nowhere yet: it is saved Unfiled, and the
 // reader is offered a journal for the book afterwards. Never guesses while the
 // journals haven't loaded, which would create a second "first" journal.
 export function filingFor(book) {
-  const covering = journalsCovering(book);
+  const covering = personalJournals().filter((j) => journalCovers(j, book));
   if (covering.length) return { journals: covering.map((j) => j.id), first: null };
-  if (loaded && !journals().length && !passages().length) {
+  if (!book?.club_id && !clubJournalForBook(book) && loaded && !personalJournals().length && !passages().length) {
     const first = createJournal("My First Journal", [sourceFor(book, "book")]);
     return { journals: [first.id], first };
   }
@@ -511,8 +555,11 @@ export const LINK_STATES = {
   "book-missing": { label: "Book missing", hint: "This book is no longer in the library, so the passage cannot open its page." },
 };
 export function findBook(p, books) {
+  const clubId = p.source?.club_id;
+  const shared = clubId && books.find((b) => b.club_id === clubId);
+  if (shared) return shared;
   const key = p.source?.book_key;
-  return key ? books.find((b) => bookKey(b) === key) || null : null;
+  return key ? books.find((b) => bookKey(b) === key && (!p.club_author || !("club_id" in b))) || null : null;
 }
 export function linkState(p, j, books) {
   const book = findBook(p, books);

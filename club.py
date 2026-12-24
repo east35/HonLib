@@ -7,6 +7,7 @@ synced to a reader:
     progress/<member>.json   one member's position in their club books, and
                              which other books they own (to flag duplicates)
     inbox/<member>/*.epub    a club book on its way into that member's library
+    journals/<member>.json   that member's passages from club-tagged books
 
 Every file has a single writer (its member, or the member sending a book), and
 every write is an atomic replace, so the two containers never need to lock
@@ -56,7 +57,7 @@ def _read_json(path):
 
 def shared_folders():
     """The folders this member writes to."""
-    return [CLUB_DIR, CLUB_DIR / "progress", CLUB_DIR / "inbox", CLUB_DIR / "inbox" / MEMBER]
+    return [CLUB_DIR, CLUB_DIR / "progress", CLUB_DIR / "journals", CLUB_DIR / "inbox", CLUB_DIR / "inbox" / MEMBER]
 
 
 def _shared_folder(path):
@@ -108,6 +109,72 @@ def members():
 
 def partners():
     return [m for m in members() if m != MEMBER]
+
+
+# ---- Shared journals ------------------------------------------------------
+
+def publish_journal(books, passages):
+    """Publish a snapshot so edits and deletions replace the prior view."""
+    by_id = {b["id"]: b for b in books}
+    by_key = {}
+    for book in books:
+        by_key.setdefault(book["key"], []).append(book)
+    shared = {}
+    for passage in passages:
+        source = passage.get("source") or {}
+        candidates = by_key.get(source.get("book_key"), []) if isinstance(source.get("book_key"), str) else []
+        book_id = source.get("book_id")
+        book = by_id.get(book_id) if isinstance(book_id, str) else None
+        if book is None and len(candidates) == 1:
+            book = candidates[0]
+        if not book or not book.get("club_id") or book not in candidates:
+            continue
+        if source.get("club_id") and source["club_id"] != book["club_id"]:
+            continue
+        entry = {key: passage[key] for key in ("id", "created", "updated", "text", "note", "tags", "style")
+                 if key in passage}
+        entry["source"] = {key: source[key] for key in ("chapter", "cfi", "percent") if key in source}
+        shared.setdefault(book["club_id"], []).append(entry)
+    path = CLUB_DIR / "journals" / f"{MEMBER}.json"
+    if shared != _read_json(path):
+        _write_json(path, shared)
+    return shared
+
+
+def journal_state(books, own):
+    """Read club entries using the club ID, even when copies have different paths."""
+    local = {b["club_id"]: b for b in books if b.get("club_id")}
+    journals = []
+    for club_id, book in local.items():
+        journals.append({
+            "id": f"club-{club_id}",
+            "club_id": club_id,
+            "name": f"{book['title']} · Club Journal",
+            "sources": [{"type": "book", "book_key": book["key"], "enabled": True}],
+        })
+    member_entries = []
+    for member in partners():
+        data = _read_json(CLUB_DIR / "journals" / f"{member}.json") or {}
+        for club_id, book in local.items():
+            for original in data.get(club_id, []):
+                entry_id = uuid.uuid5(uuid.NAMESPACE_URL, f"honlib:{club_id}:{member}:{original['id']}")
+                member_entries.append({
+                    **original,
+                    "id": f"club-entry-{entry_id}",
+                    "club_author": display_name(member),
+                    "journals": [f"club-{club_id}"],
+                    "source": {
+                        **original["source"], "club_id": club_id, "book_key": book["key"], "book_id": book["id"],
+                        "title": book["title"], "author": book.get("author"), "series": book.get("series"),
+                        "series_index": book.get("series_index"),
+                    },
+                })
+    return {
+        "me": display_name(MEMBER),
+        "journals": journals,
+        "passages": member_entries,
+        "own": {entry["id"]: club_id for club_id, entries in own.items() for entry in entries},
+    }
 
 
 # ---- Sharing books ---------------------------------------------------------

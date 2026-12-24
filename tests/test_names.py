@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 import zipfile
@@ -75,6 +76,11 @@ class SeriesTests(unittest.TestCase):
         meta = library.write_book_metadata(path, series="Other", series_index="1")
         self.assertEqual((meta["series"], meta["series_index"]), ("Other", "1"))
         self.assertIsNone(library.write_book_metadata(path, series="")["series"])
+
+    def test_library_scan_exposes_the_file_timestamp_as_date_added(self):
+        path = make_epub(self.root / "x.epub")
+        os.utime(path, (1_700_000_000, 1_700_000_000))
+        self.assertEqual(library.scan_library(self.root)[0]["added_at"], 1_700_000_000)
 
 
 if __name__ == "__main__":

@@ -337,6 +337,12 @@ reader. The two copies may run as different users, so every user on that server
 can write to it. A series of club books is one club; a club book with no series
 is a club on its own.
 
+Each club book also has a **Club Journal**, opened from its menu or with the
+other journals. It shows both readers' highlights, notes and tags from that
+book, and the other person's highlights are marked in the pages too. Everything
+you highlight in a club book is shared this way, including highlights made
+before the book joined the club. Only the person who made one can change it.
+
 ## Optional modules
 
 HonLib ships intentionally light. Optional components are tracked as git

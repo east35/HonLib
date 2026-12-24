@@ -198,7 +198,7 @@ export function mountFilingTool(el, passageId, book, onDone) {
   const scopes = ["book", "series", "author"].filter((s) => store.sourceFor(book, s));
   let scope = "book";
   const draw = () => {
-    const journals = store.journals();
+    const journals = store.personalJournals();
     root.innerHTML = `<p class="filing-lead">Saved. Add this book to a journal?</p>
       ${scopes.length > 1 ? `<div class="seg seg-wrap" role="group" aria-label="What to add">${scopes.map((s) =>
         `<button type="button" data-scope="${s}" class="${s === scope ? "active" : ""}" aria-pressed="${s === scope}">${esc(scopeLabel(book, s))}</button>`).join("")}</div>` : ""}
@@ -403,16 +403,28 @@ function cardHeadHtml(p, state) {
   const stateInfo = store.LINK_STATES[state];
   const open = view.menu === p.id, refused = store.refusedReason("passages", p.id);
   const item = (name, label, disabled = false) => `<button type="button" role="menuitem" class="passage-menu-item" data-act="${name}"${disabled ? " disabled" : ""}>${label}</button>`;
-  return `<div class="passage-where">${esc(where)}</div>
+  const author = store.passageAuthor(p);
+  let actions = item("copy", COPY_LABEL) + item("visit", "View in book", state === "book-missing");
+  if (!p.club_author) {
+    if (view.id === UNFILED) actions += item("file", "Add to journal");
+    else {
+      if (store.personalJournals().length > 1) actions += item("file", "Choose journals");
+      if (!viewJournal()?.club_id) actions += item("remove", "Remove from journal");
+    }
+    actions += item("delete", "Delete passage");
+  }
+  return `<div class="passage-where">${esc(author ? `${author} · ${where}` : where)}</div>
     <div class="passage-meta"><span class="passage-style">${esc(store.styleLabel(p.style))}</span>${stateInfo ? `<span class="passage-state" title="${esc(stateInfo.hint)}">${STATE_ICONS[state]}${esc(stateInfo.label)}</span>` : ""}${refused ? `<span class="passage-state" title="${esc(refused)}">Kept on this device only</span>` : ""}</div>
     <button type="button" class="passage-menu-btn" data-act="menu" aria-haspopup="menu" aria-expanded="${open}" aria-label="Passage options" title="Passage options">${ICONS.more}</button>
-    <div class="passage-menu${open ? "" : " hidden"}" role="menu">${item("copy", COPY_LABEL)}${item("visit", "View in book", state === "book-missing")}${
-      view.id === UNFILED ? item("file", "Add to journal")
-        // With more than one journal there is a choice of which the passage is in.
-        : `${store.journals().length > 1 ? item("file", "Choose journals") : ""}${item("remove", "Remove from journal")}`}${item("delete", "Delete passage")}</div>`;
+    <div class="passage-menu${open ? "" : " hidden"}" role="menu">${actions}</div>`;
 }
 function cardBodyHtml(p) {
   const h = store.highlightById(p.style?.highlight);
+  if (p.club_author) {
+    return `<blockquote class="passage-quote${h ? "" : " no-highlight"}"${h ? ` style="background:${h.color}"` : ""}>${quoteHtml(p)}</blockquote>
+      ${p.note ? `<div class="passage-note"><span class="passage-note-text">${esc(p.note)}</span></div>` : ""}
+      <div class="tag-chips passage-tags">${(p.tags || []).map((t) => `<span class="tag-chip on">${esc(t)}</span>`).join("")}</div>`;
+  }
   const edit = (label) => `<button type="button" class="passage-edit" aria-label="${label}" title="${label}">${ICONS.edit}</button>`;
   const add = (act, label) => `<button type="button" class="tag-chip passage-add" data-act="${act}">${label}${ICONS.plus}</button>`;
   return `<blockquote class="passage-quote${h ? "" : " no-highlight"}" data-act="style"${h ? ` style="background:${h.color}"` : ""}>${quoteHtml(p)}${edit("Edit style")}</blockquote>
@@ -514,7 +526,7 @@ export function mountJournalsTool(el, passageId) {
     const p = store.passage(passageId);
     if (!p) return;
     const member = store.journalIdsOf(p);
-    root.lastElementChild.innerHTML = store.journals().map((j) => {
+    root.lastElementChild.innerHTML = store.personalJournals().map((j) => {
       const on = member.includes(j.id);
       return `<button type="button" class="tag-chip${on ? " on" : ""}" data-journal-toggle="${esc(j.id)}" aria-pressed="${on}">${esc(j.name)}</button>`;
     }).join("") + `<button type="button" class="tag-chip passage-add" data-file-new>New Journal${ICONS.plus}</button>`;
@@ -574,8 +586,8 @@ function renderJournal() {
   const j = viewJournal();
   if (view.id !== UNFILED && !j) { closeJournal(); return; }   // deleted, here or on another device
   els.title.textContent = j ? j.name : "Unfiled";
-  els.settingsToggle.classList.toggle("hidden", !j);
-  if (!j) setSettingsOpen(false);
+  els.settingsToggle.classList.toggle("hidden", !j || !!j.club_id);
+  if (!j || j.club_id) setSettingsOpen(false);
   else if (settingsOpen() && !typingIn(els.settings) && !settingsAsk) renderSettings();
   const all = viewPassages();
   if (!typingIn(els.tools)) renderFilters(all);
@@ -753,6 +765,7 @@ function onCardClick(e) {
   if (act === "menu") { setMenu(view.menu === p.id ? null : p.id); return; }
   if (act === "copy") { copyPassage(p, target); return; }
   setMenu(null);
+  if (p.club_author && act !== "visit") return;
   if (act === "untag") { store.removeTag(p.id, target.dataset.tag); return; }
   if (["note", "tags", "style", "file"].includes(act)) {
     // The quote and the note are text as well as controls: dragging across

@@ -62,6 +62,7 @@ is "folders inside the container are fixed" "$(compose exec -T honlib printenv E
 docker run --rm -e PUID=2234 -e EBOOK_LIB_CLUB_DIR=/data/club -e EBOOK_LIB_MEMBER=sam -v "$TMP/club:/data/club" "$IMAGE" python -c '
 import club
 club.publish_progress([], {}, None)
+club._write_json(club.CLUB_DIR / "journals" / "sam.json", {})
 club._shared_folder(club.CLUB_DIR / "inbox" / "alex")
 (club.CLUB_DIR / "inbox" / "alex" / "x.epub").write_text("not a book")'
 is "both club copies can write" "$(as_root 'stat -c %u /t/club/progress/*.json | sort | tr "\n" " "')" "1234 2234 "

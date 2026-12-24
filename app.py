@@ -966,13 +966,27 @@ def post_bookmark():
 
 @app.route("/api/journal/sync")
 def journal_sync():
-    return jsonify(journal.store.changes(request.args.get("since")))
+    data = journal.store.changes(request.args.get("since"))
+    try:
+        data["club_journal"] = _club_journal_state()
+    except OSError as e:
+        app.logger.warning("book club: could not sync journal: %s", e)
+    return jsonify(data)
+
+
+@app.route("/api/club/journal")
+def club_journal():
+    # The Android bridge mirrors only the personal sync fields. Its cloud
+    # passthrough serves the shared snapshot to the same web bundle.
+    return jsonify(_club_journal_state())
 
 
 @app.route("/api/journal/<kind>/<doc_id>", methods=["POST"])
 def journal_put(kind, doc_id):
     if kind not in journal.KINDS:
         abort(404)
+    if doc_id.startswith("club-"):
+        return jsonify({"ok": False, "error": "Shared journal documents are managed by the book club"}), 400
     # JSON only, for the same reason as book deletion: a cross-site HTML form
     # cannot send this content type.
     if not request.is_json:
@@ -1312,7 +1326,17 @@ def book_cover(book_id):
 
 # ---- Book club -------------------------------------------------------------
 
+_club_journal_lock = threading.Lock()
 _club_progress_lock = threading.Lock()
+
+
+def _club_journal_state():
+    if not club.enabled():
+        return None
+    with _club_journal_lock:
+        books = library.scan_library(current_library_folder(), use_cache=True)
+        own = club.publish_journal(books, journal.store.all("passages"))
+        return club.journal_state(books, own)
 
 
 def _club_publish(books=None):
@@ -1446,6 +1470,9 @@ def _club_loop():
             if _club_collect() or seen != last_seen or ticks % 10 == 0:
                 _club_publish()
                 last_seen = seen
+            with _club_journal_lock:
+                books = library.scan_library(current_library_folder(), use_cache=True)
+                club.publish_journal(books, journal.store.all("passages"))
         except Exception as e:
             app.logger.warning("book club: %s", e)
         time.sleep(60)
