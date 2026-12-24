@@ -28,6 +28,17 @@ jobs:
       - name: Run unit tests
         run: python -m unittest discover -v
 
+  container:
+    name: Container
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Fetch the reader
+        run: git submodule update --init static/vendor/foliate-js
+      - name: Build and start the image
+        run: ./scripts/test-container.sh
+
   # Apart from the tests, so that a newly reported weakness in a dependency
   # doesn't keep them from running.
   audit:

@@ -11,6 +11,13 @@ services:
       - ${EBOOK_LIB_STAGING_DIR:-./data/staging}:/data/staging
       - ${EBOOK_LIB_JOURNAL_DIR:-./data/journal}:/data/journal
       - ./config:/data/config
+      # Only used when EBOOK_LIB_CLUB_DIR is set.
+      - ${EBOOK_LIB_CLUB_DIR:-./data/club}:/data/club
+    # Every setting in .env reaches HonLib. The ones below are set here instead,
+    # because inside the container the folders have fixed names.
+    env_file:
+      - path: .env
+        required: false
     environment:
       EBOOK_LIB_NO_BROWSER: "1"
       EBOOK_LIB_FOLDER: /data/books
@@ -18,6 +25,7 @@ services:
       EBOOK_LIB_CONFIG_DIR: /data/config
       EBOOK_LIB_JOURNAL_DIR: /data/journal
       EBOOK_LIB_CONTAINER: "1"
+      EBOOK_LIB_CLUB_DIR: ${EBOOK_LIB_CLUB_DIR:+/data/club}
       EBOOK_LIB_PASSWORD: ${EBOOK_LIB_PASSWORD:-}
       EBOOK_LIB_USERNAME: ${EBOOK_LIB_USERNAME:-}
       EBOOK_LIB_NO_PASSWORD: ${EBOOK_LIB_NO_PASSWORD:-}

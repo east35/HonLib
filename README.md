@@ -55,19 +55,19 @@ to each page in the spread, so the view does not inherit the oversized margins
 common to print-like two-page readers.
 
 The goal is that the typography just works, the same way it would in a
-well-set book. Bump the text size with + / − if you want it bigger or smaller —
-line length, spacing, and column width all adjust automatically to stay in
-range — but there's no font-size slider, no line-height knob, nothing else to
-tune.
+well-set book. You choose a font, the text size, a light or dark page, and how
+often an e-ink screen refreshes. Line length and spacing follow the size by
+themselves, so there is no line-height or margin setting to tune.
 
-### Chapter progress, not book progress
+### Chapter and book progress
 
-The thin progress bar at the bottom of the reader shows **progress through the
-current chapter**, not the whole book. Hitting 100% means you've reached the
-end of that section; the bar resets when you cross into the next one. This is
-deliberate — a per-chapter bar gives meaningful, frequent feedback on a long
-e-ink page-turn, where a whole-book bar barely moves between turns. Library
-shelving ("In Progress" / "Complete") still uses overall book percentage.
+By default the thin bar at the bottom of the reader shows **progress through the
+current chapter**: 100% means the end of the chapter, and the bar starts again
+in the next one. That gives useful feedback on a slow e-ink page turn, where a
+whole-book bar barely moves. Tap the bottom right corner to switch between the
+chapter and the whole book, each with no figure, a percentage or the time left.
+The bar itself can be turned off in the reading menu. Library shelving ("In
+Progress" / "Complete") uses overall book percentage.
 
 ### Built for e-ink, EPUB only
 
@@ -86,9 +86,11 @@ reader behavior consistent.
 
 - **Library** — cover grid or table view, search, sort, filter, and permanently
   delete unwanted EPUBs without visiting the NAS filesystem.
+- **Add books** — upload EPUBs from any device, or give the address of a book on
+  [Standard Ebooks](https://standardebooks.org). They wait in staging, where you
+  can correct the details and cover before importing.
 - **Reader** — paginated reading with adjustable fonts (incl. dyslexia-friendly
-  faces like Atkinson Hyperlegible), light/sepia/dark themes
-  tuned for e-ink, and tap-a-word dictionary lookups.
+  faces like Atkinson Hyperlegible), light and dark themes tuned for e-ink, and tap-a-word dictionary lookups.
 - **Progress sync** — your place in each book follows you between devices.
 - **CrossPoint progress test** — an XTEINK running CrossPoint can manually
   exchange reading positions with HonLib for the same EPUB (see below).
@@ -103,7 +105,7 @@ reader behavior consistent.
 
 ## Requirements
 
-- [Docker](https://docs.docker.com/get-docker/) and Docker Compose.
+- [Docker](https://docs.docker.com/get-docker/) with Docker Compose 2.24 or newer.
 - Some `.epub` files. The app reads epubs; it does not require any particular
   folder layout.
 
@@ -122,7 +124,7 @@ on your network). The first time, it asks you to choose a password.
 By default the app stores everything next to the compose file:
 
 - `./data/books`   — your library; drop `.epub` files here
-- `./data/staging` — in-progress downloads (used by the optional acquisition plugin)
+- `./data/staging` — books you have added but not imported yet
 - `./data/journal` — highlights, notes and journals (keep this!)
 - `./config`       — secret key, reading progress, and caches (keep this!)
 
@@ -131,40 +133,29 @@ To point at an existing library folder, copy `.env.example` to `.env` and set
 
 ### How the library is organized
 
-HonLib doesn't impose any schema on your files — it just walks the books folder
-recursively and treats **subfolder names as the grouping shelf**. The default
-"Series" browse is really just "group by folder," so the easiest way to get a
-clean library is to mirror that:
+HonLib finds every EPUB in the books folder, however the folders are arranged.
+**Shelves come from the details inside each book, not from folder names:**
 
-```
-data/books/
-├── Foundation/             ← series folder → shelf "Foundation"
-│   ├── 01 Foundation.epub
-│   ├── 02 Foundation and Empire.epub
-│   └── 03 Second Foundation.epub
-├── The Expanse/            ← series folder → shelf "The Expanse"
-│   ├── 01 Leviathan Wakes.epub
-│   └── 02 Caliban's War.epub
-└── Stranger in a Strange Land.epub   ← loose file → shelf "Library"
-```
+- Sorted by **Series**, each series is a shelf in reading order, and books
+  without one are together under **Standalone**.
+- Sorted by **Author**, each author is a shelf. A book by two authors is on both.
+- **Title** groups by first letter, and **Genre** by the subject in the EPUB.
 
-- A file inside a subfolder is grouped under that subfolder's name.
-- A file dropped straight into the books folder is grouped under **"Library"**.
-- Series order within a shelf comes from the EPUB's own
-  `calibre:series_index` metadata, so naming files `01 …`, `02 …` keeps them
-  in reading order even before the metadata is set.
+Importing puts a book in a folder for its author, and one for its series inside
+that. Files you put in the books folder yourself stay where they are. You can
+move or rename them later: your place, bookmarks and highlights stay with the
+book, as long as the library doesn't hold a second copy of it.
 
-If a book has no series folder, the **genre fallback** kicks in for the
-"Genre" sort: HonLib reads the EPUB's `subject` metadata (Calibre and most
-ebook tools write it) and groups by that. So even loose files get a sensible
-shelf when you switch sort modes.
+### Adding books
 
-You can also sort by Title or Author at any time from the menu — those are
-flat alphabetical views that ignore folders entirely.
+**+** at the top of the library takes EPUB files from the device you're on, or
+the address of a book on Standard Ebooks. New books go to **Staging**. There you
+can correct the title, author, series and cover, then import the book or discard
+it. HonLib asks first when you already have that book. You can also copy files
+straight into the books folder and tap refresh.
 
-Need to fix a title, author, or series for a book that's already been ingested?
-Drop the file back into `data/staging/` and use the Staging panel to edit the
-metadata before re-importing.
+Correct the details before importing. HonLib doesn't change them afterwards, but
+an EPUB editor such as [Calibre](https://calibre-ebook.com) can.
 
 ## Highlights and journals
 
@@ -244,13 +235,14 @@ can be deleted at any time.
 
 ## Configuration
 
-All settings are environment variables, documented in `.env.example`. The most
-common ones:
+Settings go in a file called `.env`, next to `docker-compose.yml`. Copy
+`.env.example`, which explains each one, then run `docker compose up -d` after
+every change. The most common ones:
 
 | Variable                  | Default          | Purpose                                          |
 | ------------------------- | ---------------- | ------------------------------------------------ |
 | `EBOOK_LIB_BOOKS_DIR`     | `./data/books`   | Host folder holding your epubs                   |
-| `EBOOK_LIB_STAGING_DIR`   | `./data/staging` | Where downloads land before import               |
+| `EBOOK_LIB_STAGING_DIR`   | `./data/staging` | Where new books wait before import               |
 | `EBOOK_LIB_JOURNAL_DIR`   | `./data/journal` | Where highlights, notes and journals are stored  |
 | `EBOOK_LIB_PASSWORD`      | _(empty)_        | Use this password instead of the one chosen on first open |
 | `EBOOK_LIB_USERNAME`      | _(empty)_        | Optional username for login                      |
@@ -258,8 +250,14 @@ common ones:
 | `EBOOK_LIB_COOKIE_SECURE` | _(empty)_        | Set to `1` only when served entirely over HTTPS  |
 | `EBOOK_LIB_CROSSPOINT_SYNC_USERNAME` | _(empty)_ | XTEINK sync username; enable with a separate sync password |
 | `EBOOK_LIB_CROSSPOINT_SYNC_PASSWORD` | _(empty)_ | XTEINK sync password; never reuse your HonLib login password |
-| `EBOOK_LIB_CLUB_DIR`      | _(empty)_        | Shared book club folder (container path); see below |
+| `EBOOK_LIB_CLUB_DIR`      | _(empty)_        | Shared book club folder on the host; see below   |
 | `EBOOK_LIB_MEMBER`        | _(empty)_        | This instance's book club name, e.g. `alex`      |
+| `PUID`, `PGID`            | `1000`           | User and group on the host that HonLib runs as   |
+
+HonLib needs to write to the books folder to import and delete. Set `PUID` and
+`PGID` to that folder's owner (`id -u` and `id -g` show yours). If it can't
+write to a folder, `docker compose logs` says which. Files that an older version
+created as root are handed to that user on the next start.
 
 The host port is set in `docker-compose.yml` (`8781:8765`) — change the left
 number if `8781` is taken.
@@ -325,15 +323,12 @@ chapters ahead, a banner at the top of the library nudges you both back
 together. A partner who is ahead is shown by distance, never by chapter title,
 so nothing is spoiled.
 
-To enable it, mount one server-side folder into both containers and give each a
-member name:
+To enable it, give both copies the same folder and their own name, each in its
+own `.env`:
 
-```yaml
-volumes:
-  - /srv/honlib-club:/data/club
-environment:
-  EBOOK_LIB_CLUB_DIR: /data/club
-  EBOOK_LIB_MEMBER: alex       # the other instance uses its own name
+```sh
+EBOOK_LIB_CLUB_DIR=/srv/honlib-club   # a folder on the server
+EBOOK_LIB_MEMBER=alex                 # the other copy uses its own name
 ```
 
 That folder holds only small JSON files and books in transit to the other library. Keep
