@@ -3741,6 +3741,8 @@ async function loadIrcStatus() {
     document.querySelector("#account-actions").classList.toggle("hidden", !features.signed_in || inShell);
     document.querySelector("#change-password").classList.toggle("hidden", !features.can_change_password);
     $("#irc-way").classList.toggle("hidden", !HAS_IRC);
+    cantWrite = features.cant_write || [];
+    renderSyncNotice();
   } catch {}
   if (!HAS_IRC) return;
   try {
@@ -3757,15 +3759,17 @@ async function loadIrcStatus() {
 // this device and the server, so that a book that looks unread, or a journal
 // that isn't there, is never left unexplained.
 const RECOVERY_SEEN_KEY = "ebook-library.recoverySeen";
+// Folders the server can't save to, as it put it.
+let cantWrite = [];
 function joinWords(list) { return list.length < 2 ? list.join("") : `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}`; }
 function renderSyncNotice() {
   const journal = store.syncState();
-  const lines = [];
+  const lines = [...cantWrite];
   const missing = [libraryFailed && "library", progressFailed && "reading places", journal.failed && "journals"].filter(Boolean);
   if (missing.length) lines.push(`Couldn't load your ${joinWords(missing)}. What you see is what this device last knew.`);
   const waiting = [];
   if (unsavedPlaces.size) waiting.push(`${unsavedPlaces.size} reading place${unsavedPlaces.size === 1 ? "" : "s"}`);
-  if (journal.failed && journal.waiting) waiting.push(`${journal.waiting} journal change${journal.waiting === 1 ? "" : "s"}`);
+  if ((journal.failed || journal.unsent) && journal.waiting) waiting.push(`${journal.waiting} journal change${journal.waiting === 1 ? "" : "s"}`);
   if (waiting.length) lines.push(`Waiting to be sent: ${joinWords(waiting)}.`);
   if (journal.refused) lines.push(`${journal.refused} journal change${journal.refused === 1 ? "" : "s"} couldn't be saved on the server and ${journal.refused === 1 ? "is" : "are"} kept on this device only.`);
   els.syncNotice.classList.toggle("hidden", !lines.length);
@@ -3787,15 +3791,19 @@ els.recoveryNoticeDismiss.addEventListener("click", () => {
 });
 els.syncNoticeRetry.addEventListener("click", async () => {
   els.syncNoticeRetry.disabled = true;
-  try { await store.retry(); await loadLibrary(); } finally { els.syncNoticeRetry.disabled = false; }
+  try {
+    await store.retry(); await loadLibrary();
+    try { cantWrite = (await api("/api/features")).cant_write || []; } catch {}
+    renderSyncNotice();
+  } finally { els.syncNoticeRetry.disabled = false; }
 });
 // Something is waiting to go out: keep trying while the app is open, whether or
 // not the browser ever says it is back online.
 setInterval(() => { if (!document.hidden && unsavedPlaces.size) flushPlaces(); }, 15000);
 
 document.querySelector("#sign-out").addEventListener("click", async () => {
-  const waiting = unsavedPlaces.size + store.pendingCount();
-  if (waiting && !confirm("Some changes on this device haven't been sent yet. They stay here and are sent after you sign in again. Sign out?")) return;
+  const waiting = unsavedPlaces.size + store.pendingCount() + store.syncState().refused;
+  if (waiting && !confirm("Some changes on this device haven't been saved on the server yet. They stay on this device, and HonLib sends them after you sign in again. Everything else is removed from it. Sign out?")) return;
   try {
     const res = await fetch("/logout", { method: "POST" });
     if (!res.ok) throw new Error(`error ${res.status}`);

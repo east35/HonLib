@@ -141,8 +141,8 @@ HonLib finds every EPUB in the books folder, however the folders are arranged.
 - Sorted by **Author**, each author is a shelf. A book by two authors is on both.
 - **Title** groups by first letter, and **Genre** by the subject in the EPUB.
 
-Importing puts a book in a folder for its author, and one for its series inside
-that. Files you put in the books folder yourself stay where they are. You can
+Importing puts a book in a folder for its series, with its number first, or in
+one for its author when it has no series. Files you put in the books folder yourself stay where they are. You can
 move or rename them later: your place, bookmarks and highlights stay with the
 book, as long as the library doesn't hold a second copy of it.
 
@@ -255,8 +255,8 @@ every change. The most common ones:
 | `PUID`, `PGID`            | `1000`           | User and group on the host that HonLib runs as   |
 
 HonLib needs to write to the books folder to import and delete. Set `PUID` and
-`PGID` to that folder's owner (`id -u` and `id -g` show yours). If it can't
-write to a folder, `docker compose logs` says which. Files that an older version
+`PGID` to that folder's owner (`id -u` and `id -g` show yours). When it can't
+write to a folder, the app says which. Files that an older version
 created as root are handed to that user on the next start.
 
 The host port is set in `docker-compose.yml` (`8781:8765`) — change the left
@@ -331,10 +331,11 @@ EBOOK_LIB_CLUB_DIR=/srv/honlib-club   # a folder on the server
 EBOOK_LIB_MEMBER=alex                 # the other copy uses its own name
 ```
 
-That folder holds only small JSON files and books in transit to the other library. Keep
-it outside every library folder, so nothing in it is synced to a reader. A
-series of club books is one club; a club book with no series is a club on its
-own.
+That folder holds only small JSON files and books in transit to the other
+library. Keep it outside every library folder, so nothing in it is synced to a
+reader. The two copies may run as different users, so every user on that server
+can write to it. A series of club books is one club; a club book with no series
+is a club on its own.
 
 ## Optional modules
 

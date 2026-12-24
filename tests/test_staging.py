@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -102,6 +103,39 @@ class StagingTests(unittest.TestCase):
         self.assertEqual(shown["books"][moved["id"]]["cfi"], "epubcfi(/6/4)")
         self.assertNotIn("keys", shown)
         self.assertEqual(self.client.get(f"/api/book/{book['id']}/file").status_code, 404)
+
+    def locked(self, folder):
+        folder.chmod(0o555)
+        self.addCleanup(folder.chmod, 0o755)
+
+    @unittest.skipIf(os.geteuid() == 0, "root can write anywhere")
+    def test_a_folder_it_cannot_write_to_is_named(self):
+        item = self.stage()
+        self.locked(self.books)
+        with patch.object(app, "CONTAINER_MODE", True):
+            answer = self.client.post(f"/api/staging/{item['id']}/import", json={})
+        self.assertEqual(answer.get_json()["error"], "HonLib can't write to its books folder. Set PUID and PGID in .env to that folder's owner, then start HonLib again.")
+        self.locked(self.staging)
+        for answer in (self.client.post(f"/api/staging/{item['id']}/discard", json={}), self.upload((self.staging / "a.epub").read_bytes())):
+            self.assertIn("can't write to its staging folder", answer.get_json()["error"])
+
+    @unittest.skipIf(os.geteuid() == 0, "root can write anywhere")
+    def test_folders_where_saving_fails_unseen_are_reported_up_front(self):
+        settings, notes = self.root / "settings", self.root / "notes"
+        settings.mkdir()
+        with patch.object(app, "CONFIG_DIR", settings), patch.object(app.journal, "JOURNAL_DIR", notes / "not-yet"):
+            self.assertEqual(self.client.get("/api/features").get_json()["cant_write"], [])
+            self.locked(settings)
+            self.assertIn("settings folder", self.client.get("/api/features").get_json()["cant_write"][0])
+
+    def test_books_are_listed_when_only_their_places_cannot_be_read(self):
+        make_epub(self.books / "Book.epub")
+        progress.PROGRESS_PATH.mkdir()  # there, but not something that can be read
+        self.assertEqual(self.client.get("/api/progress").status_code, 503)
+        for answer in (self.client.post("/api/library/refresh"), self.client.get("/api/library")):
+            self.assertEqual([b["percent"] for b in answer.get_json()["books"]], [0])
+        gone = self.client.post(f"/api/book/{answer.get_json()['books'][0]['id']}/delete", json={})
+        self.assertEqual((gone.status_code, gone.get_json()["books"]), (200, []))
 
     def test_a_download_from_the_plugin_that_is_no_book_is_removed(self):
         def download(result, folder, **_):

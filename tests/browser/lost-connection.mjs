@@ -21,13 +21,16 @@ async function runEngine(name, engine) {
   const browser = await engine.launch({ headless: true });
   try {
     const context = await browser.newContext({ serviceWorkers: "block" });
-    let down = false, refuse = false;
+    let down = false, refuse = false, full = false;
     await context.route((url) => url.pathname.startsWith("/api/"), (route) => {
       const path = new URL(route.request().url()).pathname;
       if (down && !path.endsWith("/file")) return route.abort();
       if (refuse && route.request().method() === "POST" && path.startsWith("/api/journal/")) {
         return route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ ok: false, error: "document too large" }) });
       }
+      // A server that answers but can't write to its folders.
+      if (full && path === "/api/features") return route.fulfill({ json: { irc: false, cant_write: ["HonLib can't write to its journal folder."] } });
+      if (full && route.request().method() === "POST" && path.startsWith("/api/journal/")) return route.fulfill({ status: 503, json: { ok: false } });
       return route.fallback();
     });
     let page = await context.newPage();
@@ -94,6 +97,16 @@ async function runEngine(name, engine) {
     assert.equal(await page.locator('#journals [title="Refused"]').count(), 1, `${name}: a refused journal was dropped`);
     refuse = false;
     await page.locator("#sync-notice-retry").click();
+    await page.locator("#sync-notice").waitFor({ state: "hidden" });
+
+    full = true;
+    await page.reload({ waitUntil: "networkidle" });
+    page.once("dialog", (d) => d.accept("Refused"));
+    await page.locator("#journal-new").click();
+    await page.locator("#journal-title", { hasText: "Refused" }).waitFor();
+    await until(async () => /can't write to its journal folder.*Waiting to be sent: 1 journal change\./.test(await page.locator("#sync-notice-message").textContent()), "a folder that can't be written to and the change that waits for it");
+    full = false;
+    await page.reload({ waitUntil: "networkidle" });
     await page.locator("#sync-notice").waitFor({ state: "hidden" });
     const sync = await fetch(`${baseURL}/api/journal/sync`).then((r) => r.json());
     const mine = sync.journals.filter((j) => j.name === "Refused" || j.id === jid);

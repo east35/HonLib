@@ -54,9 +54,29 @@ def _read_json(path):
         return None
 
 
+def shared_folders():
+    """The folders this member writes to."""
+    return [CLUB_DIR, CLUB_DIR / "progress", CLUB_DIR / "inbox", CLUB_DIR / "inbox" / MEMBER]
+
+
+def _shared_folder(path):
+    """Make a folder that every member can write to. The members' containers
+    may run as different users, and each has to be able to clear its own inbox,
+    whoever put the books there."""
+    missing = []
+    while path != CLUB_DIR.parent:
+        missing.append(path)
+        path = path.parent
+    for folder in reversed(missing):
+        folder.mkdir(parents=True, exist_ok=True)
+        info = folder.stat()
+        if info.st_uid == os.geteuid() and info.st_mode & 0o777 != 0o777:
+            folder.chmod(0o777)
+
+
 def _write_json(path, data):
     path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
+    _shared_folder(path.parent)
     tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}.tmp")
     tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
     os.replace(tmp, path)
@@ -101,8 +121,8 @@ def share_book(path):
     sent = []
     for member in partners():
         dest = CLUB_DIR / "inbox" / member / f"{club_id}.epub"
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        tmp = dest.with_name(f".{dest.name}.tmp")
+        _shared_folder(dest.parent)
+        tmp = dest.with_name(f".{dest.name}.{uuid.uuid4().hex[:8]}.tmp")
         shutil.copyfile(path, tmp)
         os.replace(tmp, dest)
         sent.append(member)
