@@ -46,6 +46,28 @@ async function runEngine(name, engine) {
     assert.match(await page.locator("#dict-popover").textContent(), /change in direction/i, `${name}: plural note replaced no definition`);
     assert.deepEqual(requested, ["refractions", "refraction"], `${name}: lookup did not follow the plural lemma once`);
 
+    // Accented letters are part of a word, however they are written.
+    await page.locator("#dict-popover .dict-close").click();
+    await page.waitForTimeout(500);
+    await page.evaluate(() => {
+      const view = document.querySelector("foliate-view"), visible = view.lastLocation.range;
+      const doc = visible.startContainer.ownerDocument;
+      const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+      let node;
+      while ((node = walker.nextNode()) && !(visible.intersectsNode(node) && node.data.includes("refractions")));
+      const at = node.data.indexOf("refractions"), word = "cafe\u0301";
+      node.data = node.data.replace("refractions", word);
+      const range = doc.createRange();
+      range.setStart(node, at);
+      range.setEnd(node, at + word.length);
+      const selection = doc.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      doc.dispatchEvent(new Event("selectionchange"));
+    });
+    await page.locator("#dict-popover .dict-defs").waitFor();
+    assert.equal(requested.at(-1), "caf\u00e9", `${name}: an accented word was not looked up`);
+
     await context.close();
     console.log(`${name}: plural dictionary entries resolve to the lemma definition`);
   } finally {

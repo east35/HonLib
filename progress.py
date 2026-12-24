@@ -57,7 +57,12 @@ def _parse(path):
     if not isinstance(data, dict) or not isinstance(data.get("books"), dict):
         raise ValueError("not a progress file")
     bookmarks = data.get("bookmarks")
-    return {"books": data["books"], "bookmarks": bookmarks if isinstance(bookmarks, dict) else {}}
+    places = {"books": data["books"], "bookmarks": bookmarks if isinstance(bookmarks, dict) else {}}
+    # `keys` and `moved` are explained at follow_books.
+    for extra in ("keys", "moved"):
+        if isinstance(data.get(extra), dict) and data[extra]:
+            places[extra] = data[extra]
+    return places
 
 
 def _write(path, data):
@@ -154,14 +159,83 @@ def _keep_backups():
         old.unlink(missing_ok=True)
 
 
-def get_book_progress(book_id):
-    data = load_progress()
-    return data["books"].get(book_id) or {}
+# ---- Books that move -------------------------------------------------------
+# Places are saved under a book's id, which is made from its file path, because
+# that is what every device sends. So that they still belong to the book rather
+# than to the path:
+#   keys   id -> the book's own key (library.book_key_for), for each id that has
+#          a place or bookmarks
+#   moved  old id -> new id, so that a device that still has the book open under
+#          its old id writes to the right place
+
+def _current_id(data, book_id):
+    if book_id in data["books"] or book_id in data["bookmarks"]:
+        return book_id
+    return data.get("moved", {}).get(book_id, book_id)
 
 
-def update_book_progress(book_id, *, cfi=None, percent=None, base=None, first=False):
+def _newer(a, b):
+    if not a or not b:
+        return a or b
+    return b if _is_older(a.get("last_opened") or "", b.get("last_opened") or "") else a
+
+
+def follow_books(books):
+    """Bring places along for books whose file was moved or renamed.
+
+    `books` is a scan of the whole library. A place whose book isn't in it is
+    kept: the file may be back tomorrow. It moves only to the one book in the
+    library with the same key. Returns whether anything moved.
+    """
+    present = {b["id"]: b["key"] for b in books if b.get("key")}
+    by_key = {}
+    for book_id, key in present.items():
+        by_key.setdefault(key, []).append(book_id)
     with _lock:
         data = load_progress()
+        keys, moved = dict(data.get("keys", {})), dict(data.get("moved", {}))
+        before = (dict(keys), dict(moved))
+        carried = False
+        for book_id in set(data["books"]) | set(data["bookmarks"]):
+            if book_id in present:
+                keys[book_id] = present[book_id]
+                continue
+            homes = by_key.get(keys.get(book_id)) or []
+            if len(homes) != 1:
+                continue
+            new_id = homes[0]
+            place = _newer(data["books"].pop(book_id, None), data["books"].get(new_id))
+            if place:
+                data["books"][new_id] = place
+            marks = data["bookmarks"].pop(book_id, None) or []
+            if marks:
+                have = data["bookmarks"].get(new_id) or []
+                known = {m.get("cfi") for m in have if isinstance(m, dict)}
+                data["bookmarks"][new_id] = have + [m for m in marks if not isinstance(m, dict) or m.get("cfi") not in known]
+            keys[new_id] = keys.pop(book_id)
+            moved[book_id] = new_id
+            carried = True
+        moved = {old: moved.get(new, new) for old, new in moved.items() if old not in present}
+        tracked = set(data["books"]) | set(data["bookmarks"])
+        keys = {book_id: key for book_id, key in keys.items() if book_id in tracked}
+        if carried or (keys, moved) != before:
+            data["keys"], data["moved"] = keys, moved
+            save_progress(data)
+        return carried
+
+
+def get_book_progress(book_id):
+    data = load_progress()
+    return data["books"].get(_current_id(data, book_id)) or {}
+
+
+def update_book_progress(book_id, *, cfi=None, percent=None, base=None, first=False, jumped_by=None):
+    """Save a place. `jumped_by` names a device that sends places without
+    knowing the current one: if it moves the book backwards, the place it
+    replaces is kept as `replaced`, for the reader to go back to."""
+    with _lock:
+        data = load_progress()
+        book_id = _current_id(data, book_id)
         current = data["books"].get(book_id)
         # Staleness guard: `base` is the `last_opened` token the caller loaded its
         # position from. If we already hold a newer one, another device advanced
@@ -174,6 +248,7 @@ def update_book_progress(book_id, *, cfi=None, percent=None, base=None, first=Fa
         if first and not base and current:
             return {"stale": True, "entry": current}
         entry = data["books"].setdefault(book_id, {})
+        earlier = dict(entry)
         if cfi is not None:
             entry["cfi"] = str(cfi)
         if percent is not None:
@@ -182,13 +257,30 @@ def update_book_progress(book_id, *, cfi=None, percent=None, base=None, first=Fa
             except (TypeError, ValueError):
                 entry["percent"] = 0.0
         entry["last_opened"] = _now_iso()
+        now_at, was_at = entry.get("percent") or 0, earlier.get("percent") or 0
+        if jumped_by and now_at < was_at and was_at > (entry.get("replaced") or {}).get("percent", 0):
+            entry["replaced"] = {"cfi": earlier.get("cfi"), "percent": was_at,
+                                 "by": jumped_by, "at": entry["last_opened"]}
+        # Read past it again: nothing left to go back to.
+        if entry.get("replaced") and now_at >= entry["replaced"].get("percent", 0):
+            del entry["replaced"]
         save_progress(data)
         return {"stale": False, "entry": entry}
+
+
+def forget_replaced(book_id):
+    """The reader has answered the offer to go back."""
+    with _lock:
+        data = load_progress()
+        entry = data["books"].get(_current_id(data, book_id)) or {}
+        if entry.pop("replaced", None) is not None:
+            save_progress(data)
 
 
 def reset_book_progress(book_id):
     with _lock:
         data = load_progress()
+        book_id = _current_id(data, book_id)
         existed = book_id in data["books"]
         if existed:
             del data["books"][book_id]
@@ -214,6 +306,7 @@ def update_bookmark(book_id, *, cfi, add, percent=None, label=None):
         raise ValueError("cfi required")
     with _lock:
         data = load_progress()
+        book_id = _current_id(data, book_id)
         by_book = data.setdefault("bookmarks", {})
         items = by_book.setdefault(book_id, [])
         if not isinstance(items, list):

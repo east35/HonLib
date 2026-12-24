@@ -114,6 +114,71 @@ class ReadingProgressTests(unittest.TestCase):
         self.assertTrue(again["stale"])
         self.assertEqual(again["entry"]["cfi"], "a")
 
+    # ---- books whose file moves ----
+
+    @staticmethod
+    def book(book_id, key="id:one"):
+        return {"id": book_id, "key": key}
+
+    def test_places_and_bookmarks_follow_a_moved_book(self):
+        progress.update_book_progress("old", cfi="a", percent=0.4)
+        progress.update_bookmark("old", cfi="b", add=True)
+        self.assertFalse(progress.follow_books([self.book("old")]))
+        self.assertTrue(progress.follow_books([self.book("new"), self.book("other", "id:two")]))
+        data = progress.load_progress()
+        self.assertEqual(data["books"]["new"]["cfi"], "a")
+        self.assertEqual(data["bookmarks"]["new"][0]["cfi"], "b")
+        self.assertNotIn("old", data["books"])
+
+        # A device that still has it open under its old id, twice removed.
+        progress.follow_books([self.book("newest")])
+        token = progress.get_book_progress("old")["last_opened"]
+        self.assertFalse(progress.update_book_progress("old", cfi="c", percent=0.5, base=token)["stale"])
+        self.assertEqual(set(progress.load_progress()["books"]), {"newest"})
+
+    def test_a_missing_or_ambiguous_book_keeps_its_place_where_it_is(self):
+        progress.update_book_progress("old", cfi="a", percent=0.4)
+        progress.follow_books([self.book("old")])
+        for books in ([], [self.book("x", "id:else")], [self.book("copy1"), self.book("copy2")]):
+            self.assertFalse(progress.follow_books(books))
+            self.assertEqual(progress.load_progress()["books"]["old"]["cfi"], "a")
+
+    def test_the_newer_place_wins_when_both_have_one(self):
+        progress.update_book_progress("old", cfi="a", percent=0.4)
+        progress.follow_books([self.book("old")])
+        progress.update_book_progress("new", cfi="later", percent=0.1)
+        progress.follow_books([self.book("new")])
+        self.assertEqual(progress.load_progress()["books"]["new"]["cfi"], "later")
+
+    def test_a_new_file_at_the_old_path_is_its_own_book(self):
+        progress.update_book_progress("old", cfi="a", percent=0.4)
+        progress.follow_books([self.book("old")])
+        progress.follow_books([self.book("new")])
+        progress.follow_books([self.book("new"), self.book("old", "id:two")])
+        progress.update_book_progress("old", cfi="z", percent=0.1)
+        self.assertEqual(progress.get_book_progress("new")["cfi"], "a")
+
+    # ---- places sent by the e-reader ----
+
+    def test_a_jump_back_keeps_the_furthest_place_until_it_is_passed(self):
+        progress.update_book_progress("one", cfi="far", percent=0.6)
+        for percent in (0.2, 0.3, 0.1):
+            entry = progress.update_book_progress("one", cfi="near", percent=percent, jumped_by="e-reader")["entry"]
+        self.assertEqual((entry["replaced"]["cfi"], entry["replaced"]["percent"]), ("far", 0.6))
+        self.assertIn("replaced", progress.update_book_progress("one", cfi="x", percent=0.4)["entry"])
+        self.assertNotIn("replaced", progress.update_book_progress("one", cfi="x", percent=0.61)["entry"])
+
+    def test_moving_on_or_turning_back_by_hand_offers_nothing(self):
+        progress.update_book_progress("one", cfi="a", percent=0.6)
+        self.assertNotIn("replaced", progress.update_book_progress("one", cfi="b", percent=0.7, jumped_by="e-reader")["entry"])
+        self.assertNotIn("replaced", progress.update_book_progress("one", cfi="c", percent=0.1)["entry"])
+
+    def test_answering_the_offer_forgets_the_replaced_place(self):
+        progress.update_book_progress("one", cfi="a", percent=0.6)
+        progress.update_book_progress("one", cfi="b", percent=0.1, jumped_by="e-reader")
+        progress.forget_replaced("one")
+        self.assertNotIn("replaced", progress.get_book_progress("one"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -154,6 +154,23 @@ class TwoMemberTests(ClubTestCase):
         self.assertEqual(res.status_code, 400)
         self.assertTrue(path.exists(), "a refused import must leave the book in staging")
 
+    def test_a_partner_who_lost_their_copy_can_be_sent_it_again(self):
+        self.stage("alex")
+        with self.as_member("alex"):
+            self.import_staged("download.epub", book_club=True)
+        with self.as_member("sam"):
+            self.client.get("/api/library")
+            self.client.post(f"/api/book/{self.library_book('sam')['id']}/delete", json={})
+        with self.as_member("alex"):
+            mine = self.library_book("alex")
+            state = self.client.get("/api/club").get_json()
+            self.assertNotIn(mine["club_id"], state["clubs"][0]["members"]["sam"]["books"])
+            again = self.client.post(f"/api/book/{mine['id']}/club", json={})
+            self.assertEqual(again.get_json()["shared_with"], ["Sam"])
+        with self.as_member("sam"):
+            self.client.get("/api/library")
+            self.assertEqual(self.library_book("sam")["club_id"], mine["club_id"])
+
     def test_a_repeat_delivery_is_dropped(self):
         self.stage("alex")
         with self.as_member("alex"):

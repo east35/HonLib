@@ -8,6 +8,7 @@ import secrets
 import shutil
 import threading
 import time
+import unicodedata
 import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -282,7 +283,7 @@ def crosspoint_sync_upload():
     # An empty CFI deliberately clears the previous one. HonLib's reader then
     # resumes by percentage when this EPUB's XPath cannot be resolved exactly.
     cfi = crosspoint_sync.xpath_to_cfi(path, xpath) or ""
-    progress.update_book_progress(book["id"], cfi=cfi, percent=percentage)
+    progress.update_book_progress(book["id"], cfi=cfi, percent=percentage, jumped_by="e-reader")
     if book.get("club_id"):
         _club_publish()
     return jsonify({"document": document_id, "timestamp": int(time.time())})
@@ -406,6 +407,24 @@ def _book_path_by_id(book_id):
     return library.resolve_book_path(current_library_folder(), book["path"]), book
 
 
+def _owned_copy(meta, title=None, author=None):
+    """The library's copy of this book, or None. The same book by its own key,
+    or by title and author as they are about to be saved."""
+    key = library.book_key_for(meta)
+    name = " ".join(str(title or meta.get("title") or "").split()).casefold()
+    by = library.author_key(author or meta.get("author"))
+    for book in library.scan_library(current_library_folder(), use_cache=True):
+        if book.get("key") == key:
+            return book
+        if name and name == " ".join(str(book.get("title") or "").split()).casefold() and by == library.author_key(book.get("author")):
+            return book
+    return None
+
+
+MAX_UPLOAD = 500 * 1024 * 1024
+_upload_lock = threading.Lock()
+
+
 def _safe_staging_files():
     root = Path(current_staging_folder()).resolve()
     if not root.is_dir():
@@ -416,7 +435,10 @@ def _safe_staging_files():
             continue
         rel = path.relative_to(root).as_posix()
         meta = library.read_book_metadata(path)
+        owned = _owned_copy(meta)
         files.append({
+            "readable": library.is_valid_epub(path),
+            "in_library": owned["title"] if owned else None,
             "id": hashlib.sha256(rel.encode("utf-8")).hexdigest()[:16],
             "filename": path.name,
             "title": meta["title"],
@@ -578,7 +600,7 @@ def run_url_download(jid, url):
     try:
         site = find_site(url)
         if not site:
-            raise ValueError("Unsupported URL. Standard Ebooks URLs are supported in v1.")
+            raise ValueError("Only addresses that start with https://standardebooks.org work here")
         Path(current_staging_folder()).mkdir(parents=True, exist_ok=True)
         dest = site.download(url, current_staging_folder(), log=lambda line: job_log(jid, line), stop=lambda: job_should_stop(jid))
         if not library.is_valid_epub(dest):
@@ -605,6 +627,7 @@ def run_irc_download(jid, result):
         Path(current_staging_folder()).mkdir(parents=True, exist_ok=True)
         dest = irc.client.download(result, current_staging_folder(), log=lambda line: job_log(jid, line), stop=lambda: job_should_stop(jid))
         if not library.is_valid_epub(dest):
+            Path(dest).unlink(missing_ok=True)
             raise ValueError("Downloaded file is not a valid EPUB")
         finish_job(jid, True, result={"path": str(dest)})
     except Exception as e:
@@ -622,7 +645,15 @@ def config():
 
 
 DICT_CACHE_DIR = CONFIG_DIR / "dict-cache"
-DICT_WORD_RE = re.compile(r"^[a-z][a-z'-]{0,63}$")
+
+
+def _is_dictionary_word(word):
+    """One word in Latin letters, accents included. app.js (wordToLookUp) draws
+    the same line."""
+    latin = lambda c: c.isalpha() and "LATIN" in unicodedata.name(c, "")
+    return 0 < len(word) <= 64 and latin(word[0]) and all(latin(c) or c in "'-" for c in word)
+
+
 DICT_NEGATIVE_CACHE_SECONDS = 15 * 60
 
 
@@ -631,8 +662,9 @@ def dictionary(word):
     # Use FreeDictionaryAPI's Wiktionary data first, with dictionaryapi.dev as
     # a fallback. Cache successful results so repeat lookups are instant and
     # work offline. Older releases cached failures forever, so discard those.
-    word = (word or "").strip().lower()
-    if not DICT_WORD_RE.match(word):
+    # One form for a letter with its accent, however the book wrote it.
+    word = unicodedata.normalize("NFC", (word or "").strip().lower())
+    if not _is_dictionary_word(word):
         return jsonify({"word": word, "notFound": True})
     cache_file = DICT_CACHE_DIR / f"{word}.json"
     try:
@@ -799,6 +831,8 @@ def progress_unavailable(error):
 @app.route("/api/progress", methods=["GET"])
 def get_progress():
     data = progress.load_progress()
+    data.pop("keys", None)
+    data.pop("moved", None)
     recovered = progress.recovery_notice()
     if recovered:
         data["recovered"] = recovered
@@ -820,6 +854,16 @@ def post_progress():
     if _is_club_book(book_id):
         _club_publish()
     return jsonify({"ok": True, "book_id": book_id, "entry": result["entry"]})
+
+
+@app.route("/api/progress/replaced", methods=["POST"])
+def forget_replaced_place():
+    data = request.get_json(silent=True) or {}
+    book_id = str(data.get("book_id") or "").strip()
+    if not book_id:
+        return jsonify({"ok": False, "error": "book_id required"}), 400
+    progress.forget_replaced(book_id)
+    return jsonify({"ok": True})
 
 
 @app.route("/api/progress/reset", methods=["POST"])
@@ -911,7 +955,9 @@ def journal_export(doc_id):
 
 @app.route("/api/download", methods=["POST"])
 def start_url_download():
-    data = request.get_json(force=True) or {}
+    if not request.is_json:
+        return jsonify({"ok": False, "error": "JSON request required"}), 415
+    data = request.get_json(silent=True) or {}
     url = (data.get("url") or "").strip()
     if not url:
         return jsonify({"ok": False, "error": "Missing URL"}), 400
@@ -983,6 +1029,62 @@ def list_staging():
     return jsonify({"folder": current_staging_folder(), "items": _safe_staging_files()})
 
 
+@app.route("/api/staging/<staging_id>/discard", methods=["POST"])
+def discard_staged_book(staging_id):
+    if not request.is_json:
+        return jsonify({"ok": False, "error": "JSON request required"}), 415
+    try:
+        _staging_path_by_id(staging_id).unlink()
+    except FileNotFoundError:
+        return jsonify({"ok": False, "error": "Staged book not found"}), 404
+    except OSError as e:
+        return jsonify({"ok": False, "error": f"Could not discard it: {e.strerror or e}"}), 500
+    return jsonify({"ok": True})
+
+
+@app.route("/api/staging/upload", methods=["POST"])
+def upload_to_staging():
+    """An EPUB as the request body, with its name in ?name=.
+
+    Not a form upload: a page on another site can send one of those with the
+    reader's own session, but not this content type.
+    """
+    if request.mimetype != "application/epub+zip":
+        return jsonify({"ok": False, "error": "Only EPUB files can be added"}), 415
+    too_large = jsonify({"ok": False, "error": f"Files can be up to {MAX_UPLOAD // 1024 ** 2} MB"}), 413
+    if (request.content_length or 0) > MAX_UPLOAD:
+        return too_large
+    root = Path(current_staging_folder())
+    given = Path(str(request.args.get("name") or "").replace("\\", "/")).name
+    stem = _safe_name(given[:-5] if given.lower().endswith(".epub") else given, "Book")
+    while len(stem.encode("utf-8")) > 200:
+        stem = stem[:-1]
+    # Out of sight of the staging list until it is whole and known to be a book.
+    incoming = root / ".incoming"
+    tmp = incoming / f"{uuid.uuid4().hex}.epub"
+    try:
+        incoming.mkdir(parents=True, exist_ok=True)
+        size = 0
+        with tmp.open("wb") as f:
+            while chunk := request.stream.read(1024 * 1024):
+                size += len(chunk)
+                if size > MAX_UPLOAD:
+                    return too_large
+                f.write(chunk)
+        if not library.is_valid_epub(tmp):
+            return jsonify({"ok": False, "error": "This file isn't a readable EPUB"}), 400
+        with _upload_lock:
+            dest = next(p for n in range(1, 10000)
+                        if not (p := root / (f"{stem}.epub" if n == 1 else f"{stem} ({n}).epub")).exists())
+            os.replace(tmp, dest)
+    except OSError as e:
+        app.logger.exception("Upload failed")
+        return jsonify({"ok": False, "error": f"Could not save it: {e.strerror or e}"}), 500
+    finally:
+        tmp.unlink(missing_ok=True)
+    return jsonify({"ok": True, "filename": dest.name})
+
+
 @app.route("/api/cover-proxy")
 def cover_proxy():
     url = request.args.get("url", "")
@@ -1018,6 +1120,14 @@ def import_staged_book(staging_id):
         return jsonify({"ok": False, "error": "Book club isn't set up on this server"}), 400
     if book_club and not club.partners():
         return jsonify({"ok": False, "error": "Nobody else has joined the book club yet"}), 400
+    if not library.is_valid_epub(src):
+        return jsonify({"ok": False, "error": "This file isn't a readable EPUB"}), 400
+    # Asked before the file is touched, so that saying no leaves it as it was.
+    if data.get("allow_duplicate") is not True:
+        owned = _owned_copy(library.read_book_metadata(src), data.get("title"), data.get("author"))
+        if owned:
+            return jsonify({"ok": False, "duplicate": True, "error":
+                            f"\u201c{owned['title']}\u201d is already in your library."}), 409
     try:
         if any(k in data for k in ("title", "author", "series", "series_index")):
             library.write_book_metadata(
@@ -1040,6 +1150,7 @@ def import_staged_book(staging_id):
         shutil.move(str(src), str(dest))
         shared_with = club.share_book(dest) if book_club else []
         books = library.refresh_library(current_library_folder())
+        progress.follow_books(books)
         _club_publish(books)  # also keeps the partner's duplicate check current
         return jsonify({
             "ok": True,
@@ -1057,6 +1168,7 @@ def list_library():
     if not _club_collect():
         _club_publish()
     books = library.scan_library(current_library_folder(), use_cache=True)
+    progress.follow_books(books)
     prog = progress.load_progress().get("books", {})
     for book in books:
         p = prog.get(book["id"], {})
@@ -1069,6 +1181,7 @@ def list_library():
 def refresh_library():
     _club_collect()
     books = library.refresh_library(current_library_folder())
+    progress.follow_books(books)
     _club_publish(books)
     prog = progress.load_progress().get("books", {})
     for book in books:
@@ -1117,13 +1230,19 @@ def delete_book(book_id):
 
 @app.route("/api/book/<book_id>/file")
 def book_file(book_id):
-    path, _ = _book_path_by_id(book_id)
+    try:
+        path, _ = _book_path_by_id(book_id)
+    except (FileNotFoundError, ValueError):
+        return jsonify({"ok": False, "error": "Book not found"}), 404
     return send_file(path, mimetype="application/epub+zip", as_attachment=False, download_name=path.name)
 
 
 @app.route("/api/book/<book_id>/cover")
 def book_cover(book_id):
-    path, _ = _book_path_by_id(book_id)
+    try:
+        path, _ = _book_path_by_id(book_id)
+    except (FileNotFoundError, ValueError):
+        return jsonify({"ok": False, "error": "Book not found"}), 404
     try:
         content, mime, etag = library.cover_thumbnail(path, CONFIG_DIR / "cover-cache")
     except Exception:
@@ -1238,10 +1357,11 @@ def add_book_to_club(book_id):
     except (FileNotFoundError, ValueError):
         return jsonify({"ok": False, "error": "Book not found"}), 404
     try:
+        # Also when sending it again: a partner may have got a copy of their own.
+        conflict = _club_conflict(path)
+        if conflict:
+            return conflict
         if not book.get("club_id"):
-            conflict = _club_conflict(path)
-            if conflict:
-                return conflict
             # Only the OPF changes: the spine, and so every saved position and
             # passage in this book, stays valid.
             library.write_club_id(path, club.new_club_id())
@@ -1283,7 +1403,10 @@ _runtime_started = False
 
 def _warm_library():
     folder = current_library_folder()
-    library.scan_library(folder, use_cache=True)
+    try:
+        progress.follow_books(library.scan_library(folder, use_cache=True))
+    except progress.ProgressUnavailable as e:
+        app.logger.error("%s", e)
     library.warm_cover_cache(folder, CONFIG_DIR / "cover-cache")
 
 

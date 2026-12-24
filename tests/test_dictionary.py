@@ -57,6 +57,12 @@ class DictionaryLookupTests(unittest.TestCase):
         self.assertEqual(second.get_json(), first.get_json())
         get.assert_called_once()
 
+    def test_words_with_accents_are_words_and_nothing_else_is(self):
+        for word in ("caf\u00e9", "na\u00efve", "d'\u00eatre", "a"):
+            self.assertTrue(app._is_dictionary_word(word), word)
+        for word in ("", "two words", "\u65e5\u672c", "-dash", "x1", "a/b", "..", "a" * 65):
+            self.assertFalse(app._is_dictionary_word(word), word)
+
     def test_legacy_provider_is_used_when_primary_is_unavailable(self):
         primary = self.response(503)
         fallback = self.response(200, [{
