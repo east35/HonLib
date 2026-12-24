@@ -147,6 +147,7 @@
       <div class="modal-body book-actions-body">
         <button type="button" id="book-action-reset" class="btn">Reset progress</button>
         <button type="button" id="book-action-club" class="btn hidden"></button>
+        <button type="button" id="book-action-club-again" class="btn hidden"></button>
         <div id="book-club-panel" class="book-club-panel hidden"></div>
         <button type="button" id="book-action-delete" class="btn primary">Delete book</button>
       </div>
@@ -158,17 +159,31 @@
       <div class="modal-head">
         <div class="segmented" role="tablist" aria-label="Add or staging">
           <button type="button" id="seg-add" class="active" role="tab" aria-selected="true" aria-controls="pane-add">Add</button>
-          <button type="button" id="seg-staging" role="tab" aria-selected="false" aria-controls="pane-staging" disabled>Staging</button>
+          <button type="button" id="seg-staging" role="tab" aria-selected="false" aria-controls="pane-staging">Staging</button>
         </div>
         <button class="btn ghost" data-close-modal>Close</button>
       </div>
       <div class="modal-body">
         <div id="pane-add" role="tabpanel" aria-labelledby="seg-add">
-          <h4>IRC #ebooks search</h4>
-          <input id="irc-query" type="text" placeholder="Author or title" autocomplete="off" />
-          <div class="row"><button id="irc-search" class="btn primary">Search</button></div>
-          <pre id="irc-log" class="log hidden"></pre>
-          <div id="irc-results" class="results"></div>
+          <section class="add-way">
+            <h4>From this device</h4>
+            <input id="upload-files" type="file" accept=".epub,application/epub+zip" multiple class="visually-hidden" tabindex="-1" aria-hidden="true" />
+            <button type="button" id="upload-choose" class="btn primary">Choose EPUB files</button>
+            <div id="upload-status" class="lib-empty hidden" role="status"></div>
+          </section>
+          <section class="add-way">
+            <h4><label for="site-url">From Standard Ebooks</label></h4>
+            <input id="site-url" type="url" inputmode="url" placeholder="https://standardebooks.org/ebooks/…" autocomplete="off" />
+            <div class="row"><button type="button" id="site-download" class="btn primary">Download</button><button type="button" id="site-stop" class="btn hidden">Stop</button></div>
+            <pre id="site-log" class="log hidden"></pre>
+          </section>
+          <section id="irc-way" class="add-way hidden">
+            <h4>IRC #ebooks search</h4>
+            <input id="irc-query" type="text" placeholder="Author or title" autocomplete="off" />
+            <div class="row"><button id="irc-search" class="btn primary">Search</button><button type="button" id="irc-stop" class="btn hidden">Stop</button></div>
+            <pre id="irc-log" class="log hidden"></pre>
+            <div id="irc-results" class="results"></div>
+          </section>
         </div>
         <div id="pane-staging" class="hidden" role="tabpanel" aria-labelledby="seg-staging">
           <div id="staging-results" class="results"></div>
@@ -261,6 +276,11 @@
       <span id="visit-label" class="visit-label"></span>
       <button id="visit-back" class="btn" type="button">Back to journal</button>
       <button id="visit-place" class="btn" type="button">Go to my place</button>
+    </div>
+    <div id="replaced-bar" class="visit-bar hidden" role="status">
+      <span id="replaced-label" class="visit-label"></span>
+      <button id="replaced-back" class="btn" type="button">Go back</button>
+      <button id="replaced-keep" class="btn" type="button">Stay here</button>
     </div>
     <div id="epub-viewer">
       <div id="club-page-readers" class="club-page-readers hidden" role="status"></div>

@@ -9,6 +9,9 @@ const els = {
   openDownload: $("#open-download"), downloadModal: $("#download-modal"),
   refreshLibrary: $("#refresh-library"),
   ircQuery: $("#irc-query"), ircSearch: $("#irc-search"), ircLog: $("#irc-log"), ircResults: $("#irc-results"), stagingResults: $("#staging-results"), addIcon: $("#add-icon"),
+  ircStop: $("#irc-stop"), siteUrl: $("#site-url"), siteDownload: $("#site-download"), siteStop: $("#site-stop"), siteLog: $("#site-log"),
+  uploadFiles: $("#upload-files"), uploadChoose: $("#upload-choose"), uploadStatus: $("#upload-status"),
+  replacedBar: $("#replaced-bar"), replacedLabel: $("#replaced-label"), replacedBack: $("#replaced-back"), replacedKeep: $("#replaced-keep"),
   segAdd: $("#seg-add"), segStaging: $("#seg-staging"), paneAdd: $("#pane-add"), paneStaging: $("#pane-staging"),
   library: $("#library"), librarySection: $("#library-section"), inprogress: $("#inprogress"), inprogressSection: $("#inprogress-section"), finished: $("#finished"), finishedSection: $("#finished-section"),
   flatSection: $("#flat-section"), flatResults: $("#flat-results"), resultsHead: $("#results-head"), resultsClear: $("#results-clear"), shelvesToggle: $("#shelves-toggle"),
@@ -22,8 +25,6 @@ const els = {
   reader: $("#reader"), viewer: $("#epub-viewer"), readerLoading: $("#reader-loading"), readerClose: $("#reader-close"), tocView: $("#toc-view"), tocList: $("#toc-list"), tocLocation: $("#toc-location"), tocBack: $("#toc-back"), tocToggle: $("#toc-toggle"), tocContentsTab: $("#toc-contents-tab"), tocBookmarksTab: $("#toc-bookmarks-tab"), bookmarksList: $("#bookmarks-list"), bookmarkToggle: $("#bookmark-toggle"), readerTheme: $("#reader-theme"), readerFullscreen: $("#reader-fullscreen"), readerSpread: $("#reader-spread"), readerColumns: $("#reader-columns"), readerProgressToggle: $("#reader-progress-toggle"), readerProgress: $("#reader-progress"), readerProgressTrack: $("#reader-progress-track"), readerProgressFill: $("#reader-progress-fill"), readerProgressSegments: $("#reader-progress-segments"), readerProgressLabel: $("#reader-progress-label"), readerProgressCycle: $("#reader-progress-cycle"), sizeToggle: $("#reader-size"), readerFonts: $("#reader-fonts"), readerRefresh: $("#reader-refresh"), readerRefreshPanel: $("#reader-refresh-panel"), readerRefreshSlider: $("#reader-refresh-slider"), readerRefreshValue: $("#reader-refresh-value"), readerCollapse: $("#reader-collapse"), dictPopover: $("#dict-popover"), passageSheet: $("#passage-sheet"), tocPassagesTab: $("#toc-passages-tab"), passagesPanel: $("#passages-panel"), passagesList: $("#passages-list"), passagesScopeBook: $("#passages-scope-book"), passagesScopeJournal: $("#passages-scope-journal"), passagesSearch: $("#passages-search"), passagesTag: $("#passages-tag"), visitBar: $("#visit-bar"), visitLabel: $("#visit-label"), visitBack: $("#visit-back"), visitPlace: $("#visit-place"), hitLeft: $("#reader-hit-left"), hitCenter: $("#reader-hit-center"), hitRight: $("#reader-hit-right"), hitBack: $("#reader-hit-back"), hitMenu: $("#reader-hit-menu"),
 };
 
-let currentJob = null;
-let pollTimer = null;
 let progress = { books: {}, bookmarks: {} };
 let allBooks = [];
 // Library browsing state. `view` (cover|table), `sort` and `dir` persist; the
@@ -261,9 +262,9 @@ async function api(path, opts = {}) {
     const text = await res.text();
     try {
       const data = JSON.parse(text);
-      throw new Error(data.error || text || `HTTP ${res.status}`);
+      throw Object.assign(new Error(data.error || text || `HTTP ${res.status}`), { status: res.status, data });
     } catch (e) {
-      if (e instanceof SyntaxError) throw new Error(text || `HTTP ${res.status}`);
+      if (e instanceof SyntaxError) throw Object.assign(new Error(text || `HTTP ${res.status}`), { status: res.status });
       throw e;
     }
   }
@@ -426,6 +427,7 @@ async function sendPlace(bookId, retried = false) {
     setPending(bookId, null);
     if (entry) progress.books[bookId] = entry;
     rememberProgress();
+    updateReplacedBar();
   }
   updateUnsaved();
 }
@@ -438,6 +440,30 @@ async function resyncReaderTo(entry) {
   if (!target) return;
   try { await readerView.goTo(target); } catch {}
 }
+
+// The e-reader sends its place without knowing ours. When that moved the book
+// backwards, the server keeps the place it replaced, and the reader offers it.
+const REPLACED_ANSWERED_KEY = "ebook-library.replacedAnswered";
+function replacedPlace() {
+  const kept = currentBook && !visit ? progress.books[currentBook.id]?.replaced : null;
+  if (!kept || readStored(REPLACED_ANSWERED_KEY)[currentBook.id] === kept.at) return null;
+  return kept;
+}
+function updateReplacedBar() {
+  const kept = replacedPlace(), percent = (value) => `${Math.round((value || 0) * 100)}%`;
+  els.replacedBar.classList.toggle("hidden", !kept);
+  if (kept) els.replacedLabel.textContent = `Your ${kept.by || "other device"} moved this book back from ${percent(kept.percent)}.`;
+}
+async function answerReplaced(goBack) {
+  const kept = replacedPlace(), book = currentBook;
+  if (!kept) return;
+  writeStored(REPLACED_ANSWERED_KEY, { ...readStored(REPLACED_ANSWERED_KEY), [book.id]: kept.at });
+  updateReplacedBar();
+  if (goBack) await resyncReaderTo(kept);
+  try { await api("/api/progress/replaced", { method: "POST", body: JSON.stringify({ book_id: book.id }) }); } catch {}
+}
+els.replacedBack.addEventListener("click", () => answerReplaced(true));
+els.replacedKeep.addEventListener("click", () => answerReplaced(false));
 
 // When this tab regains focus, another device may have moved ahead while it sat
 // idle showing an old position. Pull the latest and catch up before the user can
@@ -462,10 +488,13 @@ async function refreshOpenReaderProgress() {
   const base = progressBases.get(currentBook.id);
   // A position this session wrote is not another device catching us up, however
   // new its timestamp looks — it is our own page turn coming back around.
-  if (base && isNewerToken(entry.last_opened, base) && !isOwnWrite(currentBook.id, entry.cfi)) {
+  // Unless the e-reader sent it, which can be to a page this session was on.
+  const jumped = !!entry.replaced && entry.replaced.at === entry.last_opened;
+  if (base && isNewerToken(entry.last_opened, base) && (jumped || !isOwnWrite(currentBook.id, entry.cfi))) {
     progress.books[currentBook.id] = entry;
     progressBases.set(currentBook.id, entry.last_opened);
     await resyncReaderTo(entry);
+    updateReplacedBar();
   }
 }
 
@@ -1138,6 +1167,7 @@ function renderClubAction(book) {
   button.classList.toggle("hidden", !show);
   button.disabled = false;
   button.textContent = show ? "Add to Book Club" : "";
+  renderClubAgain(book);
   button.onclick = async () => {
     button.disabled = true;
     button.textContent = "Adding…";
@@ -1149,6 +1179,28 @@ function renderClubAction(book) {
     } catch (e) {
       alert("Couldn't add to book club: " + e.message);
       renderClubAction(book);
+    }
+  };
+}
+
+// A partner who lost their copy, or joined after it was shared, can be sent it
+// again. Anyone who still has it is left with the one they have.
+function renderClubAgain(book) {
+  const button = $("#book-action-club-again"), shared = clubBookOf(book);
+  const missing = shared ? clubPartners().filter((m) => !shared.club.members[m.id]?.books[shared.clubId]) : [];
+  button.classList.toggle("hidden", !missing.length);
+  button.disabled = false;
+  if (!missing.length) return;
+  const names = missing.map((m) => m.name).join(" & ");
+  button.textContent = `Send to ${names} again`;
+  button.onclick = async () => {
+    button.disabled = true;
+    try {
+      await api(`/api/book/${encodeURIComponent(book.id)}/club`, { method: "POST", body: "{}" });
+      button.textContent = `Sent to ${names}`;
+    } catch (e) {
+      alert("Couldn't send it: " + e.message);
+      renderClubAgain(book);
     }
   };
 }
@@ -1178,16 +1230,62 @@ function renderClubReminder() {
 }
 
 function appendLog(el, line) { el.textContent += (el.textContent ? "\n" : "") + line; el.scrollTop = el.scrollHeight; }
-function finishJob() { if (pollTimer) clearTimeout(pollTimer); pollTimer = null; currentJob = null; }
-async function pollJob(logEl, onDone) {
-  if (!currentJob) return;
-  try {
-    const res = await api(`/api/jobs/${currentJob.id}?since=${currentJob.next}`);
-    currentJob.next = res.next;
+// ---- Searches and downloads -------------------------------------------------
+// Each runs on the server and is asked after once a second. Several can run at
+// once, and Stop ends all of those that write to its log.
+const jobs = new Map(); // job id -> { logEl, stopEl, stopping }
+function renderStop(stopEl) {
+  const mine = [...jobs.values()].filter((job) => job.stopEl === stopEl);
+  stopEl.classList.toggle("hidden", !mine.length);
+  stopEl.disabled = mine.length > 0 && mine.every((job) => job.stopping);
+}
+function followJob(id, logEl, stopEl, onDone) {
+  const job = { logEl, stopEl, stopping: false };
+  jobs.set(id, job);
+  renderStop(stopEl);
+  const finish = () => { jobs.delete(id); renderStop(stopEl); };
+  let next = 0, lost = false;
+  const poll = async () => {
+    let res;
+    try {
+      res = await api(`/api/jobs/${id}?since=${next}`);
+    } catch (e) {
+      if (e.status === 404) {
+        finish();
+        appendLog(logEl, "This was interrupted because HonLib restarted. Start it again.");
+        return;
+      }
+      if (!lost) appendLog(logEl, "Lost the connection to HonLib. Still trying…");
+      lost = true;
+      setTimeout(poll, 1000);
+      return;
+    }
+    if (lost) appendLog(logEl, "Connected again.");
+    lost = false;
+    next = res.next;
     for (const line of res.lines) appendLog(logEl, line);
-    if (res.done) { if (res.error) appendLog(logEl, `ERROR: ${res.error}`); finishJob(); if (onDone) onDone(res); return; }
-  } catch (e) { appendLog(logEl, `Polling error: ${e.message}`); }
-  pollTimer = setTimeout(() => pollJob(logEl, onDone), 1000);
+    if (!res.done) { setTimeout(poll, 1000); return; }
+    finish();
+    if (res.error) appendLog(logEl, job.stopping ? "Stopped." : `ERROR: ${res.error}`);
+    if (onDone) onDone(res);
+  };
+  poll();
+}
+async function stopJobs(stopEl) {
+  const mine = [...jobs].filter(([, job]) => job.stopEl === stopEl && !job.stopping);
+  await Promise.all(mine.map(async ([id, job]) => {
+    job.stopping = true;
+    renderStop(stopEl);
+    appendLog(job.logEl, "Stopping…");
+    try { await api(`/api/jobs/${id}/cancel`, { method: "POST" }); }
+    catch (e) {
+      // Gone already: the next time it is asked after says so.
+      if (e.status === 404) return;
+      job.stopping = false;
+      renderStop(stopEl);
+      appendLog(job.logEl, `Couldn't stop it: ${e.message}`);
+    }
+  }));
 }
 
 function setAddTab(tab) {
@@ -1200,16 +1298,7 @@ function setAddTab(tab) {
   els.segStaging.setAttribute("aria-selected", String(staging));
 }
 function updateStagingTab(count) {
-  // When IRC is off the Add tab is gone, so the Staging tab is the only
-  // option — never disable it, and never bounce to the missing Add tab.
-  els.segStaging.disabled = HAS_IRC && count === 0;
-  els.segStaging.textContent = count > 1 ? `${count} staging` : "Staging";
-  if (HAS_IRC && count === 0 && els.segStaging.classList.contains("active")) setAddTab("add");
-  // Nothing to do in the modal if there's no IRC search AND no staged files.
-  els.openDownload.disabled = !HAS_IRC && count === 0;
-  els.openDownload.title = els.openDownload.disabled
-    ? "No staged books — drop .epub files into the staging folder"
-    : els.openDownload.title;
+  els.segStaging.textContent = count ? `Staging (${count})` : "Staging";
 }
 async function loadStaging() {
   if (!els.stagingResults) return;
@@ -1218,18 +1307,15 @@ async function loadStaging() {
     const items = res.items || [];
     renderStaging(items);
     updateStagingTab(items.length);
+    return items.length;
   } catch (e) {
     els.stagingResults.innerHTML = `<div class="lib-empty">Couldn't load staging: ${escapeHtml(e.message)}</div>`;
   }
 }
-function renderStaging(items) {
-  if (!items.length) { els.stagingResults.innerHTML = `<div class="lib-empty">No staged books.</div>`; return; }
-  const item = items[0];
-  const queueNote = items.length > 1 ? `<div class="lib-empty">${items.length - 1} more staged book${items.length === 2 ? "" : "s"} waiting.</div>` : "";
-  els.stagingResults.innerHTML = `
-    ${queueNote}
-    <div class="staging-item" data-stage-id="${escapeHtml(item.id)}" data-stage-filename="${escapeHtml(item.filename)}">
-      <div class="staging-title">${escapeHtml(item.filename)}</div>
+let stagingOpen = null; // id of the staged book whose details are open
+function stagingForm(item) {
+  return `
+    <div class="staging-form">
       <div class="staging-grid">
         <label>Title<input data-meta="title" type="text" value="${escapeHtml(item.title || "")}" autocomplete="off"></label>
         <label>Author<input data-meta="author" type="text" value="${escapeHtml(item.author || "")}" autocomplete="off"></label>
@@ -1237,52 +1323,102 @@ function renderStaging(items) {
         <label>Book #<input data-meta="series_index" type="text" inputmode="decimal" value="${escapeHtml(item.series_index || "")}" autocomplete="off"></label>
       </div>
       <div class="cover-tools">
-        <button type="button" class="btn ghost" data-cover-search="${escapeHtml(item.id)}">Find covers</button>
+        <button type="button" class="btn ghost" data-cover-search>Find covers</button>
         <div class="cover-candidates" data-cover-candidates></div>
       </div>
       ${clubPartners().length ? `<label class="staging-club"><input type="checkbox" data-book-club> Book club: also add to ${escapeHtml(clubPartners().map((m) => m.name).join(" & "))}'s library</label>` : ""}
-      <div class="row"><button class="btn primary" data-stage-import="${escapeHtml(item.id)}">Import</button></div>
-    </div>
-    <datalist id="staging-series-options">${knownSeriesNames().map((name) => `<option value="${escapeHtml(name)}"></option>`).join("")}</datalist>
-  `;
-  els.stagingResults.querySelectorAll("[data-cover-search]").forEach((button) => {
-    button.addEventListener("click", async () => {
-      const item = button.closest("[data-stage-id]");
-      const payload = { filename: item.dataset.stageFilename || "" };
-      item.querySelectorAll("[data-meta]").forEach((input) => { payload[input.dataset.meta] = input.value.trim(); });
-      const target = item.querySelector("[data-cover-candidates]");
-      button.disabled = true;
-      target.innerHTML = `<div class="lib-empty">Searching...</div>`;
-      try {
-        const res = await api(`/api/staging/${encodeURIComponent(button.dataset.coverSearch)}/cover-candidates`, { method: "POST", body: JSON.stringify(payload) });
-        renderCoverCandidates(target, res.candidates || []);
-      } catch (e) {
-        target.innerHTML = `<div class="lib-empty">Couldn't find covers: ${escapeHtml(e.message)}</div>`;
-      } finally {
-        button.disabled = false;
-      }
+      <div class="row"><button type="button" class="btn primary" data-stage-import>Import</button></div>
+    </div>`;
+}
+function renderStaging(items) {
+  if (!items.length) { stagingOpen = null; els.stagingResults.innerHTML = `<div class="lib-empty">No staged books.</div>`; return; }
+  // A download can finish while someone is filling in the open one: keep it as
+  // it stands.
+  const keptId = stagingOpen;
+  const kept = keptId && els.stagingResults.querySelector(`[data-stage-id="${CSS.escape(stagingOpen)}"] .staging-form`);
+  const canOpen = items.filter((item) => item.readable !== false);
+  if (!canOpen.some((item) => item.id === stagingOpen)) stagingOpen = canOpen.length === 1 ? canOpen[0].id : null;
+  els.stagingResults.innerHTML = items.map((item) => `
+    <div class="staging-item" data-stage-id="${escapeHtml(item.id)}">
+      <div class="staging-row">
+        <div>
+          <div class="staging-title">${escapeHtml(item.title || item.filename)}</div>
+          <div class="irc-meta">${escapeHtml(item.readable === false ? item.filename : `${item.author || ""} · ${item.filename}`)}</div>
+          ${item.readable === false ? `<div class="staging-note">This file isn't a readable EPUB.</div>` : ""}
+          ${item.in_library ? `<div class="staging-note">Already in your library.</div>` : ""}
+        </div>
+        <div class="row">
+          ${item.readable === false ? "" : `<button type="button" class="btn" data-stage-open aria-expanded="${item.id === stagingOpen}">Details</button>`}
+          <button type="button" class="btn ghost" data-stage-discard>Discard</button>
+        </div>
+      </div>
+      ${item.id === stagingOpen ? stagingForm(item) : ""}
+    </div>`).join("") + `<datalist id="staging-series-options">${knownSeriesNames().map((name) => `<option value="${escapeHtml(name)}"></option>`).join("")}</datalist>`;
+  for (const item of items) {
+    const row = els.stagingResults.querySelector(`[data-stage-id="${CSS.escape(item.id)}"]`);
+    row.querySelector("[data-stage-open]")?.addEventListener("click", () => {
+      stagingOpen = stagingOpen === item.id ? "" : item.id;
+      if (stagingOpen === "") { row.querySelector(".staging-form")?.remove(); row.querySelector("[data-stage-open]").setAttribute("aria-expanded", "false"); return; }
+      renderStaging(items);
     });
+    row.querySelector("[data-stage-discard]").addEventListener("click", (e) => discardStaged(item, e.currentTarget));
+    if (item.id !== stagingOpen) continue;
+    if (kept && keptId === item.id) row.querySelector(".staging-form").replaceWith(kept);
+    else wireStagingForm(item, row);
+  }
+}
+async function discardStaged(item, button) {
+  if (!confirm(`Discard "${item.title || item.filename}"?\n\nThis permanently deletes ${item.filename} from staging.`)) return;
+  button.disabled = true;
+  try { await api(`/api/staging/${encodeURIComponent(item.id)}/discard`, { method: "POST", body: "{}" }); }
+  catch (e) { alert("Couldn't discard it: " + e.message); }
+  await loadStaging();
+}
+function wireStagingForm(item, row) {
+  const form = row.querySelector(".staging-form");
+  const details = () => {
+    const payload = { filename: item.filename };
+    form.querySelectorAll("[data-meta]").forEach((input) => { payload[input.dataset.meta] = input.value.trim(); });
+    return payload;
+  };
+  form.querySelector("[data-cover-search]").addEventListener("click", async (e) => {
+    const button = e.currentTarget, target = form.querySelector("[data-cover-candidates]");
+    button.disabled = true;
+    target.innerHTML = `<div class="lib-empty">Searching...</div>`;
+    try {
+      const res = await api(`/api/staging/${encodeURIComponent(item.id)}/cover-candidates`, { method: "POST", body: JSON.stringify(details()) });
+      renderCoverCandidates(target, res.candidates || []);
+    } catch (e) {
+      target.innerHTML = `<div class="lib-empty">Couldn't find covers: ${escapeHtml(e.message)}</div>`;
+    } finally {
+      button.disabled = false;
+    }
   });
-  els.stagingResults.querySelectorAll("[data-stage-import]").forEach((button) => {
-    button.addEventListener("click", async () => {
-      const item = button.closest("[data-stage-id]");
-      const payload = { filename: item.dataset.stageFilename || "" };
-      item.querySelectorAll("[data-meta]").forEach((input) => { payload[input.dataset.meta] = input.value.trim(); });
-      const selected = item.querySelector("[data-cover-url].selected");
-      if (selected) payload.cover_url = selected.dataset.coverUrl;
-      if (item.querySelector("[data-book-club]")?.checked) payload.book_club = true;
-      button.disabled = true;
-      try {
-        const res = await api(`/api/staging/${encodeURIComponent(button.dataset.stageImport)}/import`, { method: "POST", body: JSON.stringify(payload) });
-        setLibraryData(res);
-        if (payload.book_club) await loadClub();
-        renderSections();
-        await loadStaging();
-      } catch (e) {
-        alert("Couldn't import book: " + e.message);
-        button.disabled = false;
+  form.querySelector("[data-stage-import]").addEventListener("click", async (e) => {
+    const button = e.currentTarget, payload = details();
+    const selected = form.querySelector("[data-cover-url].selected");
+    if (selected) payload.cover_url = selected.dataset.coverUrl;
+    if (form.querySelector("[data-book-club]")?.checked) payload.book_club = true;
+    const send = () => api(`/api/staging/${encodeURIComponent(item.id)}/import`, { method: "POST", body: JSON.stringify(payload) });
+    button.disabled = true;
+    try {
+      let res;
+      try { res = await send(); }
+      catch (e) {
+        if (!e.data?.duplicate) throw e;
+        if (!confirm(`${e.message}\n\nAdd another copy?`)) { button.disabled = false; return; }
+        payload.allow_duplicate = true;
+        res = await send();
       }
-    });
+      stagingOpen = null;
+      setLibraryData(res);
+      if (payload.book_club) await loadClub();
+      renderSections();
+      await loadStaging();
+    } catch (e) {
+      alert("Couldn't import book: " + e.message);
+      button.disabled = false;
+    }
   });
 }
 function renderCoverCandidates(target, candidates) {
@@ -1301,16 +1437,56 @@ function renderCoverCandidates(target, candidates) {
   });
 }
 
-els.openDownload.addEventListener("click", () => { setAddTab(HAS_IRC ? "add" : "staging"); openModal(els.downloadModal, HAS_IRC ? els.ircQuery : null); loadStaging(); });
+els.openDownload.addEventListener("click", async () => {
+  setAddTab("add");
+  openModal(els.downloadModal, HAS_IRC ? els.ircQuery : null);
+  // Books already waiting come first.
+  if (await loadStaging() && !els.paneAdd.contains(document.activeElement)) setAddTab("staging");
+});
 els.downloadModal.addEventListener("click", (e) => { if (e.target === els.downloadModal || e.target.hasAttribute("data-close-modal")) closeModal(els.downloadModal); });
 els.segAdd.addEventListener("click", () => setAddTab("add"));
-els.segStaging.addEventListener("click", () => { if (!els.segStaging.disabled) setAddTab("staging"); });
+els.segStaging.addEventListener("click", () => setAddTab("staging"));
+
+els.ircStop.addEventListener("click", () => stopJobs(els.ircStop));
+els.siteStop.addEventListener("click", () => stopJobs(els.siteStop));
+els.siteDownload.addEventListener("click", async () => {
+  const url = els.siteUrl.value.trim();
+  if (!url) { els.siteUrl.focus(); return; }
+  els.siteLog.textContent = ""; els.siteLog.classList.remove("hidden");
+  try {
+    const res = await api("/api/download", { method: "POST", body: JSON.stringify({ url }) });
+    followJob(res.job_id, els.siteLog, els.siteStop, async (done) => {
+      await loadStaging();
+      if (done.success) { els.siteUrl.value = ""; els.siteLog.classList.add("hidden"); setAddTab("staging"); }
+    });
+  } catch (e) { appendLog(els.siteLog, `ERROR: ${e.message}`); }
+});
+els.uploadChoose.addEventListener("click", () => els.uploadFiles.click());
+els.uploadFiles.addEventListener("change", async () => {
+  const files = [...els.uploadFiles.files];
+  els.uploadFiles.value = "";
+  if (!files.length) return;
+  const problems = [];
+  els.uploadChoose.disabled = true;
+  els.uploadStatus.classList.remove("hidden");
+  for (const [i, file] of files.entries()) {
+    els.uploadStatus.textContent = `Uploading ${file.name}${files.length > 1 ? ` (${i + 1} of ${files.length})` : ""}…`;
+    try {
+      await api(`/api/staging/upload?name=${encodeURIComponent(file.name)}`, { method: "POST", headers: { "Content-Type": "application/epub+zip" }, body: file });
+    } catch (e) { problems.push(`${file.name}: ${e.message}`); }
+  }
+  els.uploadChoose.disabled = false;
+  els.uploadStatus.textContent = problems.length ? `Not added: ${problems.join("; ")}` : "";
+  els.uploadStatus.classList.toggle("hidden", !problems.length);
+  await loadStaging();
+  if (!problems.length) setAddTab("staging");
+});
 
 els.ircSearch.addEventListener("click", async () => {
   const query = els.ircQuery.value.trim();
   if (!query) return alert("Enter a search query.");
   els.ircLog.textContent = ""; els.ircLog.classList.remove("hidden"); els.ircResults.innerHTML = "";
-  try { const res = await api("/api/irc/search", { method: "POST", body: JSON.stringify({ query }) }); currentJob = { id: res.job_id, next: 0 }; pollJob(els.ircLog, renderIrcResults); }
+  try { const res = await api("/api/irc/search", { method: "POST", body: JSON.stringify({ query }) }); followJob(res.job_id, els.ircLog, els.ircStop, renderIrcResults); }
   catch (e) { appendLog(els.ircLog, `ERROR: ${e.message}`); }
 });
 function renderIrcResults(res) {
@@ -1331,8 +1507,7 @@ function renderIrcResults(res) {
       appendLog(els.ircLog, `Requesting ${result.filename}`);
       try {
         const started = await api("/api/irc/download", { method: "POST", body: JSON.stringify({ result }) });
-        currentJob = { id: started.job_id, next: 0 };
-        pollJob(els.ircLog, loadStaging);
+        followJob(started.job_id, els.ircLog, els.ircStop, loadStaging);
       } catch (e) {
         appendLog(els.ircLog, `ERROR: ${e.message}`);
       }
@@ -1459,7 +1634,7 @@ async function openReader(book, nextVisit = null) {
     await readerView.open(`/api/book/${book.id}/file`);
   } catch {
     if (visit) showVisitUnavailable();
-    else els.readerLoading.textContent = "Couldn't open this book.";
+    else await showOpenProblem(book);
     return;
   }
   watchClubPositions(book, readerView);
@@ -2443,9 +2618,10 @@ function showHeld() {
 }
 // A single word (surrounding punctuation stripped) is looked up; anything
 // more is a passage to annotate.
+// Accented letters count, and the server (_is_dictionary_word) draws the same line.
 function wordToLookUp(text) {
-  const word = text.replace(/^[^A-Za-z]+|[^A-Za-z]+$/g, "");
-  return word && !/\s/.test(word) && /^[A-Za-z][A-Za-z'-]*$/.test(word) && word.length <= 64 ? word : null;
+  const word = text.normalize("NFC").replace(/^[^\p{Script=Latin}]+|[^\p{Script=Latin}]+$/gu, "");
+  return /^\p{Script=Latin}[\p{Script=Latin}'-]*$/u.test(word) && word.length <= 64 ? word : null;
 }
 // Make `range` the selection being worked on and show the sheet that goes with
 // it: a definition for a single word, the annotation bar for anything more.
@@ -2659,8 +2835,8 @@ function dictionaryLemma(data) {
   if (!definitions.length) return null;
   const lemmas = definitions.map((definition) => {
     const text = String(definition).trim();
-    return text.match(/^plural(?:\s+form)?\s+of\s+[“\"']?([a-z][a-z'-]*)/i)?.[1]
-      || text.match(/^([a-z][a-z'-]*),?\s+plural\b/i)?.[1]
+    return text.match(/^plural(?:\s+form)?\s+of\s+[“"']?(\p{Script=Latin}[\p{Script=Latin}'-]*)/iu)?.[1]
+      || text.match(/^(\p{Script=Latin}[\p{Script=Latin}'-]*),?\s+plural\b/iu)?.[1]
       || null;
   });
   return lemmas.every(Boolean) && new Set(lemmas.map((x) => x.toLowerCase())).size === 1 ? lemmas[0] : null;
@@ -3265,6 +3441,7 @@ function visitInOpenBook(passage, viaJournal) {
   readerView.goTo(passage.source.cfi);
 }
 function updateVisitBar() {
+  updateReplacedBar();
   els.visitBar.classList.toggle("hidden", !visit);
   if (!visit) return;
   els.visitLabel.textContent = visit.returnCfi !== undefined ? "Visiting a passage"
@@ -3304,6 +3481,25 @@ async function goToMyPlace() {
 }
 // Offline, a visit needs the book on this device. Its absence is not an error
 // worth alarming anyone over, and the passage is still readable in the journal.
+// Foliate says only that opening failed, so ask the server for the file again to
+// find out which of the possible reasons it was.
+async function showOpenProblem(book) {
+  const opened = readerView;
+  let message;
+  try {
+    const res = await fetch(`/api/book/${book.id}/file`);
+    res.body?.cancel().catch(() => {});
+    if (res.status === 401) { window.location.href = "/login"; return; }
+    message = res.ok ? "This book's file is damaged and can't be opened."
+      : res.status === 404 ? "This book's file is gone. It may have been moved, renamed or deleted."
+      : "HonLib couldn't read this book's file.";
+  } catch { message = "HonLib can't be reached, so this book can't be opened. Check your connection."; }
+  // Closed, or another book opened, in the meantime.
+  if (readerView !== opened || currentBook?.id !== book.id) return;
+  els.readerLoading.innerHTML = `<div class="reader-problem"><p>${escapeHtml(message)}</p><div class="row"><button type="button" class="btn primary" data-again>Try again</button><button type="button" class="btn" data-back>Back to library</button></div></div>`;
+  els.readerLoading.querySelector("[data-again]").addEventListener("click", () => openReader(book));
+  els.readerLoading.querySelector("[data-back]").addEventListener("click", closeReader);
+}
 function showVisitUnavailable() {
   els.readerLoading.innerHTML = `<div class="visit-unavailable"><p>This book isn't on this device.</p><p>Did you sync the book to this device with Syncthing?</p><p class="visit-unavailable-note">The passage itself is still in your journal.</p><button type="button" class="btn">Back to journal</button></div>`;
   els.readerLoading.querySelector("button").addEventListener("click", leaveReader);
@@ -3535,7 +3731,7 @@ els.refreshLibrary.addEventListener("click", async () => {
 // True only when the optional IRC acquisition plugin is installed. When false,
 // the "Add" tab (IRC search) is hidden but the Staging tab — for editing
 // metadata on files dropped into the staging folder manually — stays usable.
-let HAS_IRC = true;
+let HAS_IRC = false;
 async function loadIrcStatus() {
   try {
     const features = await api("/api/features");
@@ -3544,15 +3740,9 @@ async function loadIrcStatus() {
     const inShell = !document.querySelector("#app-settings").classList.contains("hidden");
     document.querySelector("#account-actions").classList.toggle("hidden", !features.signed_in || inShell);
     document.querySelector("#change-password").classList.toggle("hidden", !features.can_change_password);
-    if (!HAS_IRC) {
-      els.segAdd.classList.add("hidden");
-      els.paneAdd.classList.add("hidden");
-      setAddTab("staging");
-      els.openDownload.title = "Staged books";
-      els.addIcon.innerHTML = `<path d="M12 5v14M5 12h14" />`;
-      return;
-    }
-  } catch { /* fall through and try status anyway */ }
+    $("#irc-way").classList.toggle("hidden", !HAS_IRC);
+  } catch {}
+  if (!HAS_IRC) return;
   try {
     const s = await api("/api/irc/status");
     els.addIcon.innerHTML = s.connected ? `<path d="M12 5v14M5 12h14" />` : `<path d="M12 8v5M12 17h.01" /><path d="M10.3 3.9 2.6 17.2A2 2 0 0 0 4.3 20h15.4a2 2 0 0 0 1.7-2.8L13.7 3.9a2 2 0 0 0-3.4 0Z" />`;

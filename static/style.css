@@ -134,7 +134,7 @@
 /* Either sheet sits beside the text it is about, where app.js puts it; the
    foot of the screen is where it goes with nothing to sit beside. */
 .passage-sheet.placed,.dict-popover.placed{bottom:auto}
-.reader[data-reader-theme="dark"] .passage-sheet,.reader[data-reader-theme="dark"] .visit-bar,.reader[data-reader-theme="dark"] .passages-panel{--bg:#000;--fg:#fff}
+.reader[data-reader-theme="dark"] .passage-sheet,.reader[data-reader-theme="dark"] .visit-bar,.reader[data-reader-theme="dark"] .reader-problem,.reader[data-reader-theme="dark"] .passages-panel{--bg:#000;--fg:#fff}
 .ps-head{display:flex;align-items:flex-start;gap:12px}
 .ps-quote{flex:1;min-width:0;font-family:Literata,Georgia,serif;font-weight:500;font-size:15px;line-height:1.5;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
 .ps-close{flex:0 0 auto;min-width:64px;min-height:38px;border:2px solid var(--fg);background:var(--bg);color:var(--fg);padding:4px 8px;font:inherit;font-size:13px;font-weight:800;cursor:pointer}
@@ -360,3 +360,19 @@ body.journal-open{overflow:hidden}
 #drawer .drawer-field>.seg{display:flex;width:100%;align-self:stretch}
 #drawer .drawer-field>.seg button{flex:1 1 0;padding-left:4px;padding-right:4px;display:flex;align-items:center;justify-content:center;text-align:center}
 #drawer .drawer-field>.btn{width:100%;align-self:stretch;text-align:center}
+
+/* ---- Add books ---------------------------------------------------------- */
+.add-way{padding:0 0 20px;margin:0 0 20px;border-bottom:2px solid var(--fg)}
+.add-way:last-child{padding-bottom:0;margin-bottom:0;border-bottom:0}
+.add-way h4{margin:0 0 10px}
+.add-way input[type="url"],.add-way input[type="text"]{width:100%}
+.visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.staging-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.staging-row .staging-title{margin:0}
+.staging-row>div:first-child{flex:1 1 200px;min-width:0}
+.staging-row .row{margin:0}
+.staging-note{font-size:13px;font-weight:800;margin-top:4px}
+.staging-form{margin-top:14px}
+.reader-problem{max-width:420px;padding:24px;text-align:center}
+.reader-problem p{margin:0 0 16px}
+.reader-problem .row{justify-content:center}
