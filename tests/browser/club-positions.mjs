@@ -16,7 +16,7 @@ for (const [name, engine] of engines({ chromium, webkit })) {
     const savedPosition = new Promise((resolve) => { sharePosition = resolve; });
     await page.route("**/api/book/*/club/positions", async (route) => {
       const cfi = await savedPosition;
-      await route.fulfill({ json: { positions: [{ name: "Jim", cfi }, { name: "Morgan", cfi }] } });
+      await route.fulfill({ json: { positions: [{ name: "Alex", cfi }, { name: "Sam", cfi }] } });
     });
 
     await openBook(page, "HonLib Split Chapter Test");
@@ -26,7 +26,7 @@ for (const [name, engine] of engines({ chromium, webkit })) {
     assert.equal(partnerPage.section, before.section, "test must distinguish pages within the same section");
     sharePosition(await page.locator("foliate-view").evaluate((view) => view.lastLocation.cfi));
     await marker.waitFor({ state: "visible" });
-    assert.equal(await marker.textContent(), "Jim and Morgan are on this page");
+    assert.equal(await marker.textContent(), "Alex and Sam are on this page");
     const alignment = await marker.evaluate((label) => {
       const bar = label.getBoundingClientRect();
       const viewer = label.parentElement.getBoundingClientRect();

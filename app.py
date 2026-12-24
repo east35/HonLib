@@ -1,5 +1,5 @@
-import hmac
 import hashlib
+import hmac
 import json
 import mimetypes
 import os
@@ -16,7 +16,9 @@ from urllib.parse import quote, urlsplit
 import requests
 from flask import Flask, abort, jsonify, redirect, render_template_string, request, send_file, send_from_directory, session
 
+import access as access_control
 import club
+import covers
 import journal
 import library
 import progress
@@ -42,7 +44,9 @@ try:
 except ImportError:
     _irc = None
 
-HAS_IRC = _valid_irc_plugin(_irc)
+# Installed is not enough: the plugin opens a connection of its own as soon as it
+# starts, so it also has to be turned on.
+HAS_IRC = os.environ.get("EBOOK_LIB_IRC") == "1" and _valid_irc_plugin(_irc)
 irc = _irc if HAS_IRC else None
 
 APP_DIR = Path(__file__).resolve().parent
@@ -55,20 +59,26 @@ CONFIG_DIR = Path(os.environ.get("EBOOK_LIB_CONFIG_DIR") or Path.home() / ".eboo
 LIBRARY_FOLDER = os.environ.get("EBOOK_LIB_FOLDER") or str(Path.home() / "Books" / "ebooks-dl")
 STAGING_FOLDER = os.environ.get("EBOOK_LIB_STAGING") or str(Path.home() / "Books" / "staging")
 CONTAINER_MODE = os.environ.get("EBOOK_LIB_CONTAINER") == "1"
-IMAGE_MIME_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif"}
 GOOGLE_BOOKS_API_KEY = os.environ.get("GOOGLE_BOOKS_API_KEY") or os.environ.get("EBOOK_LIB_GOOGLE_BOOKS_API_KEY") or ""
 GOOGLE_CSE_API_KEY = os.environ.get("GOOGLE_CSE_API_KEY") or os.environ.get("EBOOK_LIB_GOOGLE_CSE_API_KEY") or ""
 GOOGLE_CSE_CX = os.environ.get("GOOGLE_CSE_CX") or os.environ.get("EBOOK_LIB_GOOGLE_CSE_CX") or ""
 HARDCOVER_API_KEY = os.environ.get("HARDCOVER_API_KEY") or os.environ.get("EBOOK_LIB_HARDCOVER_API_KEY") or ""
 HARDCOVER_GRAPHQL_URL = os.environ.get("EBOOK_LIB_HARDCOVER_GRAPHQL_URL") or "https://api.hardcover.app/v1/graphql"
 
-AUTH_PASSWORD = os.environ.get("EBOOK_LIB_PASSWORD") or ""
-AUTH_USERNAME = os.environ.get("EBOOK_LIB_USERNAME") or ""
+# Before anything writes to the config folder: an empty one is how a new copy is
+# told from one that already ran.
+access = access_control.Access(
+    CONFIG_DIR,
+    password=os.environ.get("EBOOK_LIB_PASSWORD") or "",
+    username=os.environ.get("EBOOK_LIB_USERNAME") or "",
+    open_to_all=os.environ.get("EBOOK_LIB_NO_PASSWORD") == "1",
+)
+signin_throttle = access_control.Throttle()
+sync_throttle = access_control.Throttle()
 COOKIE_SECURE = os.environ.get("EBOOK_LIB_COOKIE_SECURE") == "1"
-AUTH_ENABLED = bool(AUTH_PASSWORD)
 CROSSPOINT_SYNC_USERNAME = os.environ.get("EBOOK_LIB_CROSSPOINT_SYNC_USERNAME") or ""
 CROSSPOINT_SYNC_PASSWORD = os.environ.get("EBOOK_LIB_CROSSPOINT_SYNC_PASSWORD") or ""
-PUBLIC_PATHS = {"/login", "/logout", "/style.css", "/manifest.webmanifest", "/sw.js", "/favicon.ico"}
+PUBLIC_PATHS = {"/login", "/style.css", "/manifest.webmanifest", "/sw.js", "/favicon.ico"}
 PUBLIC_PREFIXES = ("/img/", "/vendor/")
 
 
@@ -132,21 +142,46 @@ def _security_headers(response):
     return response
 
 
-LOGIN_HTML = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>HonLib — sign in</title><style>:root{--bg:#fff;--fg:#000}@media(prefers-color-scheme:dark){:root{--bg:#000;--fg:#fff}}*{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}.wrap{min-height:100%;display:flex;align-items:center;justify-content:center;padding:24px}form{width:100%;max-width:320px;border:2px solid var(--fg);padding:24px;display:flex;flex-direction:column;gap:14px}h1{margin:0;font-size:22px}input{background:var(--bg);color:var(--fg);border:2px solid var(--fg);padding:12px 14px;font-size:16px}button{background:var(--fg);color:var(--bg);border:2px solid var(--fg);padding:12px 14px;font-size:15px;font-weight:700;cursor:pointer}.err{font-size:13px;font-weight:700}</style></head><body><div class="wrap"><form method="post" action="/login"><h1>HonLib</h1><p>Sign in to continue.</p>{% if show_user %}<input name="username" type="text" placeholder="Username" autocomplete="username" autofocus>{% endif %}<input name="password" type="password" placeholder="Password" autocomplete="current-password" {% if not show_user %}autofocus{% endif %}>{% if error %}<div class="err">{{ error }}</div>{% endif %}<button type="submit">Sign in</button></form></div></body></html>"""
+ACCESS_HTML = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>HonLib — sign in</title><style>:root{--bg:#fff;--fg:#000}@media(prefers-color-scheme:dark){:root{--bg:#000;--fg:#fff}}*{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}.wrap{min-height:100%;display:flex;align-items:center;justify-content:center;padding:24px}form{width:100%;max-width:320px;border:2px solid var(--fg);padding:24px;display:flex;flex-direction:column;gap:14px}h1{margin:0;font-size:22px}input{background:var(--bg);color:var(--fg);border:2px solid var(--fg);padding:12px 14px;font-size:16px}button{background:var(--fg);color:var(--bg);border:2px solid var(--fg);padding:12px 14px;font-size:15px;font-weight:700;cursor:pointer}.err{font-size:13px;font-weight:700}p{margin:0}a{color:inherit}</style></head><body><div class="wrap"><form method="post" action="{{ action }}"><h1>HonLib</h1><p>{{ message }}</p>{% if show_user %}<input name="username" type="text" placeholder="Username" autocomplete="username" autofocus>{% endif %}{% if ask_current %}<input name="{{ 'current' if ask_new else 'password' }}" type="password" placeholder="{{ 'Current password' if ask_new else 'Password' }}" aria-label="{{ 'Current password' if ask_new else 'Password' }}" autocomplete="current-password" required {% if not show_user %}autofocus{% endif %}>{% endif %}{% if ask_new %}<input name="new" type="password" placeholder="New password" aria-label="New password" autocomplete="new-password" minlength="{{ min_length }}" required {% if not ask_current %}autofocus{% endif %}><input name="again" type="password" placeholder="New password again" aria-label="New password again" autocomplete="new-password" required>{% endif %}{% if error %}<div class="err" role="alert">{{ error }}</div>{% endif %}<button type="submit">{{ button }}</button>{% if ask_current and ask_new %}<a href="/">Back to library</a>{% endif %}</form></div></body></html>"""
 
 
-def _credentials_ok(username, password):
-    ok = hmac.compare_digest(password.encode(), AUTH_PASSWORD.encode())
-    if AUTH_USERNAME:
-        ok = hmac.compare_digest(username.encode(), AUTH_USERNAME.encode()) and ok
-    return ok
+def _access_page(action, message, button, *, error="", status=200, wait=0, **fields):
+    response = app.make_response(render_template_string(
+        ACCESS_HTML, action=action, message=message, button=button, error=error,
+        min_length=access_control.MIN_PASSWORD, **fields))
+    response.status_code = 429 if wait else status
+    if wait:
+        response.headers["Retry-After"] = str(wait)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+def _signed_in():
+    mark = session.get("authed")
+    return isinstance(mark, str) and hmac.compare_digest(mark, access.session_mark(app.secret_key))
+
+
+def _sign_in():
+    session.clear()
+    session.permanent = True
+    session["authed"] = access.session_mark(app.secret_key)
+
+
+def _new_password():
+    """(password, what is wrong with it) from the submitted form."""
+    new = request.form.get("new", "")
+    if len(new) < access_control.MIN_PASSWORD:
+        return new, f"Use at least {access_control.MIN_PASSWORD} characters."
+    if new != request.form.get("again", ""):
+        return new, "The two passwords are not the same."
+    return new, ""
 
 
 @app.before_request
 def _require_auth():
     if request.path in ("/users/auth", "/syncs/progress") or request.path.startswith("/syncs/progress/"):
         return None  # These routes check their own device credentials.
-    if not AUTH_ENABLED or session.get("authed"):
+    if not access.enabled or _signed_in():
         return None
     p = request.path
     if p in PUBLIC_PATHS or any(p.startswith(pre) for pre in PUBLIC_PREFIXES):
@@ -156,25 +191,36 @@ def _require_auth():
     return redirect("/login")
 
 
-def _crosspoint_sync_authorized():
+def _crosspoint_sync_refusal():
+    """None when the device's sync credentials are right, else the answer."""
+    denied = jsonify({"code": 2001, "message": "Unauthorized"}), 401
     if not CROSSPOINT_SYNC_USERNAME or not CROSSPOINT_SYNC_PASSWORD:
-        return False
+        return denied
+    wait = sync_throttle.attempt(request.remote_addr)
+    if wait:
+        return jsonify({"code": 2001, "message": access_control.wait_text(wait)}), 429, {"Retry-After": str(wait)}
     expected_key = hashlib.md5(CROSSPOINT_SYNC_PASSWORD.encode("utf-8")).hexdigest()
-    return (hmac.compare_digest(request.headers.get("x-auth-user", ""), CROSSPOINT_SYNC_USERNAME)
-            and hmac.compare_digest(request.headers.get("x-auth-key", ""), expected_key))
+    user_ok = hmac.compare_digest(request.headers.get("x-auth-user", "").encode(), CROSSPOINT_SYNC_USERNAME.encode())
+    key_ok = hmac.compare_digest(request.headers.get("x-auth-key", "").encode(), expected_key.encode())
+    if not (user_ok and key_ok):
+        return denied
+    sync_throttle.passed(request.remote_addr)
+    return None
 
 
 @app.route("/users/auth")
 def crosspoint_sync_auth():
-    if not _crosspoint_sync_authorized():
-        return jsonify({"code": 2001, "message": "Unauthorized"}), 401
+    refusal = _crosspoint_sync_refusal()
+    if refusal:
+        return refusal
     return jsonify({"authorized": "OK"})
 
 
 @app.route("/syncs/progress/<document_id>")
 def crosspoint_sync_progress(document_id):
-    if not _crosspoint_sync_authorized():
-        return jsonify({"code": 2001, "message": "Unauthorized"}), 401
+    refusal = _crosspoint_sync_refusal()
+    if refusal:
+        return refusal
     if not re.fullmatch(r"[a-f0-9]{32}", document_id):
         return jsonify({})
     matched = _crosspoint_sync_book(document_id)
@@ -216,8 +262,9 @@ def _crosspoint_sync_book(document_id):
 
 @app.route("/syncs/progress", methods=["PUT"])
 def crosspoint_sync_upload():
-    if not _crosspoint_sync_authorized():
-        return jsonify({"code": 2001, "message": "Unauthorized"}), 401
+    refusal = _crosspoint_sync_refusal()
+    if refusal:
+        return refusal
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return jsonify({"code": 2003, "message": "Invalid progress"}), 400
@@ -243,19 +290,71 @@ def crosspoint_sync_upload():
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
-    if not AUTH_ENABLED or session.get("authed"):
+    if not access.enabled or _signed_in():
         return redirect("/")
+    if access.needs_setup:
+        return _first_password()
+    page = {"show_user": bool(access.username), "ask_current": True}
+    message = "Sign in to continue."
+    if access.damaged:
+        return _access_page("/login", message, "Sign in", status=503, **page, error=(
+            "The file holding the password can't be read. Set EBOOK_LIB_PASSWORD and restart HonLib."))
+    if request.method == "POST":
+        wait = signin_throttle.attempt(request.remote_addr)
+        if wait:
+            return _access_page("/login", message, "Sign in", wait=wait, error=access_control.wait_text(wait), **page)
+        if access.check(request.form.get("username", ""), request.form.get("password", "")):
+            signin_throttle.passed(request.remote_addr)
+            _sign_in()
+            return redirect("/")
+        return _access_page("/login", message, "Sign in", error="Incorrect credentials.", **page)
+    return _access_page("/login", message, "Sign in", **page)
+
+
+def _first_password():
+    message = "Choose a password for this library. You'll need it on every device."
     error = ""
     if request.method == "POST":
-        if _credentials_ok(request.form.get("username", ""), request.form.get("password", "")):
-            session.permanent = True
-            session["authed"] = True
-            return redirect("/")
-        error = "Incorrect credentials."
-    return render_template_string(LOGIN_HTML, error=error, show_user=bool(AUTH_USERNAME))
+        new, error = _new_password()
+        if not error:
+            try:
+                if access.choose(new):
+                    _sign_in()
+                return redirect("/")
+            except OSError:
+                app.logger.exception("Couldn't save the password")
+                error = "The password couldn't be saved. Check that HonLib can write to its config folder."
+    return _access_page("/login", message, "Save password", error=error, ask_new=True)
 
 
-@app.route("/logout")
+@app.route("/password", methods=["GET", "POST"])
+def change_password():
+    if not access.can_change:
+        return redirect("/")
+    message = "Change the password. Every other device will be signed out."
+    fields = {"ask_current": True, "ask_new": True}
+    error = ""
+    if request.method == "POST":
+        wait = signin_throttle.attempt(request.remote_addr)
+        if wait:
+            return _access_page("/password", message, "Change password", wait=wait, error=access_control.wait_text(wait), **fields)
+        if not access.check("", request.form.get("current", "")):
+            error = "The current password is wrong."
+        else:
+            signin_throttle.passed(request.remote_addr)
+            new, error = _new_password()
+        if not error:
+            try:
+                access.change(new)
+                _sign_in()
+                return redirect("/")
+            except OSError:
+                app.logger.exception("Couldn't save the password")
+                error = "The password couldn't be saved. Check that HonLib can write to its config folder."
+    return _access_page("/password", message, "Change password", error=error, **fields)
+
+
+@app.route("/logout", methods=["POST"])
 def logout():
     session.clear()
     return redirect("/login")
@@ -463,27 +562,12 @@ def _cover_candidates(title, author):
         if not progressed:
             break
         idx += 1
+    covers.remember(candidate["url"] for candidate in out)
     return out
 
 
-def _fetch_cover(url):
-    if not (url or "").startswith("https://"):
-        raise ValueError("Unsupported cover URL")
-    resp = requests.get(url, timeout=20, headers={"User-Agent": "ebook-library/1.0"})
-    resp.raise_for_status()
-    mime = resp.headers.get("content-type", "").split(";")[0].lower()
-    if mime not in IMAGE_MIME_TYPES and not resp.content.startswith((b"\xff\xd8", b"\x89PNG", b"RIFF")):
-        raise ValueError("Cover URL did not return an image")
-    return resp.content, mime if mime in IMAGE_MIME_TYPES else "image/jpeg"
-
-
-def _download_cover(url):
-    content, _ = _fetch_cover(url)
-    return content
-
-
 def _cover_response(url):
-    content, mime = _fetch_cover(url)
+    content, mime = covers.fetch(url)
     from io import BytesIO
     resp = send_file(BytesIO(content), mimetype=mime)
     resp.headers["Cache-Control"] = "public, max-age=86400"
@@ -858,7 +942,7 @@ def cancel_job(jid):
 
 @app.route("/api/features")
 def features():
-    return jsonify({"irc": HAS_IRC})
+    return jsonify({"irc": HAS_IRC, "signed_in": access.enabled, "can_change_password": access.can_change})
 
 
 @app.route("/api/irc/status")
@@ -944,7 +1028,7 @@ def import_staged_book(staging_id):
                 series_index=data.get("series_index"),
             )
         if data.get("cover_url"):
-            library.replace_book_cover(src, _download_cover(data.get("cover_url")))
+            library.replace_book_cover(src, covers.fetch(data.get("cover_url"))[0])
         if book_club:
             conflict = _club_conflict(src)
             if conflict:

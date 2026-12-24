@@ -13,7 +13,7 @@ class DictionaryLookupTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.cache_dir = Path(self.temp.name) / "dict-cache"
         self.patches = (
-            patch.object(app, "AUTH_ENABLED", False),
+            patch.object(app, "access", app.access_control.Access("/nonexistent", open_to_all=True)),
             patch.object(app, "DICT_CACHE_DIR", self.cache_dir),
         )
         for item in self.patches:

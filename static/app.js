@@ -3540,6 +3540,10 @@ async function loadIrcStatus() {
   try {
     const features = await api("/api/features");
     HAS_IRC = !!features.irc;
+    // Inside the Android app the sign-in belongs to the app's own settings.
+    const inShell = !document.querySelector("#app-settings").classList.contains("hidden");
+    document.querySelector("#account-actions").classList.toggle("hidden", !features.signed_in || inShell);
+    document.querySelector("#change-password").classList.toggle("hidden", !features.can_change_password);
     if (!HAS_IRC) {
       els.segAdd.classList.add("hidden");
       els.paneAdd.classList.add("hidden");
@@ -3598,6 +3602,16 @@ els.syncNoticeRetry.addEventListener("click", async () => {
 // Something is waiting to go out: keep trying while the app is open, whether or
 // not the browser ever says it is back online.
 setInterval(() => { if (!document.hidden && unsavedPlaces.size) flushPlaces(); }, 15000);
+
+document.querySelector("#sign-out").addEventListener("click", async () => {
+  const waiting = unsavedPlaces.size + store.pendingCount();
+  if (waiting && !confirm("Some changes on this device haven't been sent yet. They stay here and are sent after you sign in again. Sign out?")) return;
+  try {
+    const res = await fetch("/logout", { method: "POST" });
+    if (!res.ok) throw new Error(`error ${res.status}`);
+    window.location.href = "/login";
+  } catch (e) { alert("Couldn't sign out: " + e.message); }
+});
 
 // ---- Update notice -------------------------------------------------------
 // Compare the build stamped into the bundle we were served with the one the
