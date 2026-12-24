@@ -50,6 +50,15 @@
     <button id="app-update-dismiss" class="btn" type="button">Later</button>
   </div>
 
+  <div id="sync-notice" class="app-update hidden" role="status">
+    <span id="sync-notice-message"></span>
+    <button id="sync-notice-retry" class="btn" type="button">Try again</button>
+  </div>
+  <div id="recovery-notice" class="app-update hidden" role="status">
+    <span id="recovery-notice-message"></span>
+    <button id="recovery-notice-dismiss" class="btn" type="button">Dismiss</button>
+  </div>
+
   <div id="club-reminder" class="app-update club-reminder hidden" role="status">
     <span id="club-reminder-message"></span>
     <button id="club-reminder-dismiss" class="btn" type="button">Dismiss</button>
@@ -258,6 +267,7 @@
     <div id="dict-popover" class="dict-popover hidden" role="dialog" aria-live="polite"></div>
     <div id="passage-sheet" class="passage-sheet hidden" role="dialog" aria-label="Passage"></div>
     <div id="reader-loading" class="reader-loading hidden" role="status" aria-live="polite">Loading…</div>
+    <div id="reader-unsaved" class="reader-unsaved hidden" role="status">Your place isn't saved yet</div>
     <div id="reader-progress" class="reader-progress hidden" aria-hidden="true">
       <div id="reader-progress-label" class="reader-progress-label hidden"></div>
       <div id="reader-progress-track" class="reader-progress-track"><div id="reader-progress-fill" class="reader-progress-fill"></div></div>

@@ -706,9 +706,19 @@ def _trim_dictionary(word, entries):
     return {"word": word, "phonetic": phonetic, "meanings": meanings[:4]}
 
 
+@app.errorhandler(progress.ProgressUnavailable)
+def progress_unavailable(error):
+    app.logger.error("%s: %s", error, error.__cause__)
+    return jsonify({"ok": False, "error": str(error)}), 503
+
+
 @app.route("/api/progress", methods=["GET"])
 def get_progress():
-    return jsonify(progress.load_progress())
+    data = progress.load_progress()
+    recovered = progress.recovery_notice()
+    if recovered:
+        data["recovered"] = recovered
+    return jsonify(data)
 
 
 @app.route("/api/progress", methods=["POST"])
@@ -718,7 +728,8 @@ def post_progress():
     if not book_id:
         return jsonify({"ok": False, "error": "book_id required"}), 400
     result = progress.update_book_progress(
-        book_id, cfi=data.get("cfi"), percent=data.get("percent"), base=data.get("base")
+        book_id, cfi=data.get("cfi"), percent=data.get("percent"), base=data.get("base"),
+        first=data.get("first") is True,
     )
     if result.get("stale"):
         return jsonify({"ok": False, "stale": True, "book_id": book_id, "entry": result["entry"]}), 409

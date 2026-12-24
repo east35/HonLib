@@ -21,6 +21,8 @@
    chapter bar or a per-chapter segmented book bar. The whole block is
    pointer-transparent; the tap target that cycles it is .progress-cycle. */
 .reader-progress{position:absolute;left:0;right:0;bottom:0;z-index:25;display:flex;flex-direction:column;gap:3px;pointer-events:none}
+.reader-unsaved{position:absolute;z-index:3;left:12px;bottom:10px;font-size:12px;font-weight:800;line-height:1.25;color:#000;background:#fff;padding:2px 4px;pointer-events:none}
+.reader[data-reader-theme="dark"] .reader-unsaved{color:#fff;background:#000}
 .reader-progress-label{padding:0 12px;text-align:right;font-size:12px;font-weight:800;line-height:1.25;color:#000}
 .reader-progress-track,.reader-progress-seg{background:rgba(0,0,0,.12)}
 .reader-progress-track{height:6px}
@@ -114,6 +116,7 @@
    library control, and full-bleed like .lib-section so it can't be mistaken for
    part of the book grid. */
 .app-update{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:14px 24px;background:var(--bg-inv);color:var(--fg-inv);font-size:15px;font-weight:700}
+.app-update+.app-update:not(.hidden){border-top:2px solid var(--fg-inv)}
 .app-update .btn{background:var(--bg-inv);color:var(--fg-inv);border-color:var(--fg-inv);flex:0 0 auto}
 
 /* ---- Annotations ---------------------------------------------------------

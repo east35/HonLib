@@ -26,8 +26,23 @@ jobs:
           python-version: "3.12"
           cache: pip
       - name: Install dependencies
-        run: pip install -r requirements.txt pip-audit==2.10.1
-      - name: Audit Python dependencies
-        run: pip-audit -r requirements.txt
+        run: pip install -r requirements.txt
       - name: Run unit tests
         run: python -m unittest discover -v
+
+  # Apart from the tests, so that a newly reported weakness in a dependency
+  # doesn't keep them from running.
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Audit Python dependencies
+        run: |
+          pip install pip-audit==2.10.1
+          pip-audit -r requirements.txt

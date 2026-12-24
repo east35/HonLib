@@ -13,6 +13,9 @@ const els = {
   library: $("#library"), librarySection: $("#library-section"), inprogress: $("#inprogress"), inprogressSection: $("#inprogress-section"), finished: $("#finished"), finishedSection: $("#finished-section"),
   flatSection: $("#flat-section"), flatResults: $("#flat-results"), resultsHead: $("#results-head"), resultsClear: $("#results-clear"), shelvesToggle: $("#shelves-toggle"),
   appUpdate: $("#app-update"), appUpdateMessage: $("#app-update-message"), appUpdateApply: $("#app-update-apply"), appUpdateDismiss: $("#app-update-dismiss"),
+  syncNotice: $("#sync-notice"), syncNoticeMessage: $("#sync-notice-message"), syncNoticeRetry: $("#sync-notice-retry"),
+  recoveryNotice: $("#recovery-notice"), recoveryNoticeMessage: $("#recovery-notice-message"), recoveryNoticeDismiss: $("#recovery-notice-dismiss"),
+  readerUnsaved: $("#reader-unsaved"),
   openMenu: $("#open-menu"), drawer: $("#drawer"), libSearch: $("#lib-search"), viewToggle: $("#view-toggle"), sortToggle: $("#sort-toggle"), sortDir: $("#sort-dir"), filterAuthor: $("#filter-author"), filterSeries: $("#filter-series"), clearFilters: $("#clear-filters"), libFont: $("#lib-font"),
   bookActionsModal: $("#book-actions-modal"), bookActionsTitle: $("#book-actions-title"), bookActionReset: $("#book-action-reset"), bookActionDelete: $("#book-action-delete"),
   clubPageReaders: $("#club-page-readers"),
@@ -289,11 +292,59 @@ function fmtDate(iso) {
   return d.toLocaleDateString(undefined, opts);
 }
 
+// ---- Places that must not get lost -----------------------------------------
+// The last places the server gave us, for when it can't be reached: without
+// them every started book would look unread.
+const LAST_PROGRESS_KEY = "ebook-library.lastProgress";
+// Book id -> a place the server hasn't confirmed: { cfi, percent, base, first,
+// own }. Written before each save is sent and cleared by its answer, so a page
+// read without a connection is still here after a reload. `own` is the CFIs
+// sent since the last answer: a save can arrive and only its answer get lost.
+const PENDING_PLACES_KEY = "ebook-library.pendingPlaces";
+function readStored(key) {
+  try { const value = JSON.parse(localStorage.getItem(key) || "{}"); return value && typeof value === "object" ? value : {}; } catch { return {}; }
+}
+function writeStored(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch {} }
+let pendingPlaces = readStored(PENDING_PLACES_KEY);
+// Places whose save has failed, as opposed to being on its way.
+const unsavedPlaces = new Set(Object.keys(pendingPlaces));
+let progressFailed = false;
+function setPending(bookId, place) {
+  if (place) pendingPlaces[bookId] = place;
+  else { delete pendingPlaces[bookId]; unsavedPlaces.delete(bookId); }
+  writeStored(PENDING_PLACES_KEY, pendingPlaces);
+}
+function updateUnsaved() {
+  els.readerUnsaved?.classList.toggle("hidden", !(currentBook && unsavedPlaces.has(currentBook.id)));
+  renderSyncNotice();
+}
+function rememberProgress() { writeStored(LAST_PROGRESS_KEY, { books: progress.books, bookmarks: progress.bookmarks }); }
+// Places waiting to be sent are where the reader really is.
+function overlayPending() {
+  for (const [id, place] of Object.entries(pendingPlaces)) {
+    progress.books[id] = { ...(progress.books[id] || {}), cfi: place.cfi, percent: place.percent };
+  }
+}
+
+// Returns whether the server answered. When it didn't, the places already on
+// this device stay in use.
 async function loadProgress() {
+  await flushPlaces();
   try {
     const data = await api("/api/progress");
     progress = data && data.books ? { ...data, bookmarks: data.bookmarks || {} } : { books: {}, bookmarks: {} };
-  } catch { progress = { books: {}, bookmarks: {} }; }
+    progressFailed = false;
+    rememberProgress();
+  } catch {
+    if (!Object.keys(progress.books).length) {
+      const last = readStored(LAST_PROGRESS_KEY);
+      progress = { books: last.books || {}, bookmarks: last.bookmarks || {} };
+    }
+    progressFailed = true;
+  }
+  overlayPending();
+  updateUnsaved();
+  return !progressFailed;
 }
 
 function bookProgress(book) { return progress.books[book.id] || {}; }
@@ -305,45 +356,78 @@ async function saveBookProgress(book, cfi, percent) {
   // Record before sending: a write still in flight is exactly the one a backend
   // that is a step behind will echo back at us.
   noteOwnWrite(book.id, cfi);
-  const save = async () => {
-    try {
-      const res = await fetch("/api/progress", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ book_id: book.id, cfi, percent, base: progressBases.get(book.id) || null }),
-      });
-      if (res.status === 401) { window.location.href = "/login"; return; }
-      const data = await res.json().catch(() => null);
-      const entry = data && data.entry;
-      if (res.status === 409) {
-        // Another device advanced past our baseline. Adopt its position instead
-        // of overwriting it, and jump an open reader there.
-        if (entry) {
-          progress.books[book.id] = entry;
-          progressBases.set(book.id, entry.last_opened || null);
-          if (currentBook?.id === book.id && !isOwnWrite(book.id, entry.cfi)) await resyncReaderTo(entry);
-        }
-        return;
-      }
-      if (res.ok) {
-        if (entry) {
-          progress.books[book.id] = entry;
-          progressBases.set(book.id, entry.last_opened || null);
-        } else {
-          // Accepting a write without returning the stored entry means this
-          // backend isn't running the conflict protocol — the Android shell's
-          // offline proxy queues the write and answers {ok, queued, synced}.
-          // Our token can then never be refreshed, and a token that cannot be
-          // refreshed is worse than none: it goes stale, and the real server
-          // starts rejecting every later write as a conflict that never
-          // happened. Drop it and let last-writer-wins do its job.
-          progressBases.set(book.id, null);
-        }
-      }
-    } catch {}
-  };
-  progressSaveChain = progressSaveChain.then(save, save);
+  const waiting = pendingPlaces[book.id];
+  setPending(book.id, { ...baseFor(book.id), cfi, percent, own: [...(waiting?.own || []), cfi].slice(-OWN_WRITE_MEMORY) });
+  return queueSend(book.id);
+}
+// What this device last knew of the server's place, for the staleness check:
+// the token it held; `first` when there was no place at all, so that one saved
+// elsewhere since isn't replaced unseen; or neither, for a backend that keeps
+// no tokens (see sendPlace).
+function baseFor(bookId) {
+  const base = progressBases.get(bookId);
+  return { base: base || null, first: base === null };
+}
+function queueSend(bookId) {
+  const send = () => sendPlace(bookId);
+  progressSaveChain = progressSaveChain.then(send, send);
   return progressSaveChain;
+}
+// Try again with every place whose save failed.
+async function flushPlaces() {
+  if (!unsavedPlaces.size) return;
+  await Promise.all([...unsavedPlaces].map(queueSend));
+}
+async function sendPlace(bookId, retried = false) {
+  const place = pendingPlaces[bookId];
+  if (!place) return;
+  // The page may have turned while this was waiting its turn or in flight.
+  const current = () => pendingPlaces[bookId] === place;
+  // Tokens move on while saves queue up; use the newest one this session has.
+  const known = progressBases.has(bookId) ? baseFor(bookId) : { base: place.base || null, first: !!place.first };
+  const failed = () => { if (pendingPlaces[bookId]) unsavedPlaces.add(bookId); updateUnsaved(); };
+  let res, data;
+  try {
+    res = await fetch("/api/progress", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ book_id: bookId, cfi: place.cfi, percent: place.percent, ...known }),
+    });
+    if (res.status === 401) { failed(); window.location.href = "/login"; return; }
+    data = await res.json().catch(() => null);
+  } catch { failed(); return; }
+  const entry = data && data.entry;
+  if (res.status === 409 && entry) {
+    progressBases.set(bookId, entry.last_opened || null);
+    // The server holds a place this device sent and never heard back about.
+    // Nothing newer is there, so carry on from it.
+    if (!retried && (place.own || []).includes(entry.cfi) && entry.cfi !== place.cfi) return sendPlace(bookId, true);
+    // Another device advanced past our baseline. Adopt its position instead
+    // of overwriting it, and jump an open reader there.
+    const own = isOwnWrite(bookId, entry.cfi);
+    if (current() || !own) {
+      setPending(bookId, null);
+      progress.books[bookId] = entry;
+      if (currentBook?.id === bookId && !own) await resyncReaderTo(entry);
+    }
+    updateUnsaved();
+    return;
+  }
+  if (!res.ok) { failed(); return; }
+  // Accepting a write without returning the stored entry means this backend
+  // isn't running the conflict protocol — the Android shell's offline proxy
+  // queues the write and answers {ok, queued, synced}. Our token can then never
+  // be refreshed, and a token that cannot be refreshed is worse than none: it
+  // goes stale, and the real server starts rejecting every later write as a
+  // conflict that never happened. Drop it and let last-writer-wins do its job.
+  progressBases.set(bookId, entry ? entry.last_opened || undefined : undefined);
+  unsavedPlaces.delete(bookId);
+  if (current()) {
+    setPending(bookId, null);
+    if (entry) progress.books[bookId] = entry;
+    rememberProgress();
+  }
+  updateUnsaved();
 }
 
 // Jump the open reader to a server-authoritative position (after a stale-write
@@ -364,6 +448,8 @@ async function refreshOpenReaderProgress() {
   store.sync();
   // A visit is deliberately somewhere other than the saved place.
   if (!currentBook || !readerView || !readerReady || visit) return;
+  await flushPlaces();
+  if (!currentBook) return;
   let entry, data;
   try { data = await api("/api/progress"); entry = data && data.books ? data.books[currentBook.id] : null; }
   catch { return; }
@@ -390,10 +476,26 @@ async function loadLibrary() {
     const res = await api("/api/library");
     setLibraryData(res);
     renderSections();
-  } catch (e) { els.library.innerHTML = `<div class="lib-empty">Couldn't load library: ${escapeHtml(e.message)}</div>`; }
+  } catch (e) { showLibraryError("Couldn't load library", e); }
+}
+let libraryFailed = false;
+function showLibraryError(message, e) {
+  // Books already on the screen are still more use than an empty page: keep
+  // them, with the places as they now are, and say so above.
+  if (allBooks.length) {
+    libraryFailed = true;
+    allBooks = allBooks.map((b) => ({ ...b, ...(progress.books[b.id] || {}) }));
+    renderSections();
+    renderSyncNotice();
+    return;
+  }
+  els.librarySection.classList.remove("hidden");
+  els.library.innerHTML = `<div class="lib-empty"><p>${escapeHtml(message)}: ${escapeHtml(e.message)}</p><button type="button" class="btn">Try again</button></div>`;
+  els.library.querySelector("button").addEventListener("click", loadLibrary);
 }
 
 function setLibraryData(res) {
+  if (libraryFailed) { libraryFailed = false; renderSyncNotice(); }
   allBooks = (res.books || []).map((b) => ({ ...b, ...(progress.books[b.id] || {}) }));
   populateFilters();
 }
@@ -757,6 +859,8 @@ async function resetProgress(book) {
   try {
     await api("/api/progress/reset", { method: "POST", body: JSON.stringify({ book_id: book.id }) });
   } catch (e) { alert("Couldn't reset progress: " + e.message); return false; }
+  setPending(book.id, null);
+  progressBases.delete(book.id);
   await loadLibrary();
   return true;
 }
@@ -769,6 +873,7 @@ async function deleteBook(book, button) {
       method: "POST",
       body: JSON.stringify({}),
     });
+    setPending(book.id, null);
     delete progress.books[book.id];
     delete progress.bookmarks[book.id];
     progressBases.delete(book.id);
@@ -1263,16 +1368,17 @@ async function openReader(book, nextVisit = null) {
   // `progress` map can be stale if this tab has been open while another device
   // advanced; restoring (and then re-saving) that stale spot is what clobbers
   // newer cross-device progress.
-  try {
-    await loadProgress();
-    const fresh = progress.books[book.id];
-    if (fresh) book = { ...book, ...fresh };
-    progressBases.set(book.id, fresh ? fresh.last_opened || null : null);
-  } catch { progressBases.set(book.id, null); }
+  // When they can't be loaded, the last known token goes with the next save, so
+  // that a newer place on the server is still protected.
+  await loadProgress();
+  const fresh = progress.books[book.id], waiting = pendingPlaces[book.id];
+  if (fresh) book = { ...book, ...fresh };
+  progressBases.set(book.id, waiting ? waiting.base || (waiting.first ? null : undefined) : fresh?.last_opened || null);
   // Last session's writes are someone else's history now: if another device has
   // since moved to a position this one once wrote, that is a real catch-up.
   ownWrites.delete(book.id);
   currentBook = book;
+  updateUnsaved();
   updateVisitBar();
   els.reader.classList.remove("chrome-hidden");
   // Opening + parsing a book can take a few seconds; show a loading overlay so
@@ -2909,6 +3015,10 @@ function openPassageView(id) {
   els.passageSheet.classList.remove("hidden");
   updatePassageSheet();
 }
+function refusedText(p) {
+  const reason = store.refusedReason("passages", p.id);
+  return reason ? `Not saved on the server (${reason}). Kept on this device only.` : "";
+}
 function passageJournalNames(p) { return store.journalIdsOf(p).map((id) => store.journal(id).name); }
 function updatePassageView(p) {
   const set = (el, html) => { if (el.innerHTML !== html) el.innerHTML = html; };
@@ -2924,7 +3034,7 @@ function updatePassageView(p) {
     `<button type="button" data-ps-edit>Edit annotation</button>`);
   const names = passageJournalNames(p);
   const details = [names.length ? `In ${names.join(", ")}` : "Unfiled", store.styleLabel(p.style), ...(p.tags || []).map((t) => `#${t}`)];
-  els.passageSheet.querySelector(".ps-status").textContent = details.filter(Boolean).join(" · ");
+  els.passageSheet.querySelector(".ps-status").textContent = [refusedText(p), ...details].filter(Boolean).join(" · ");
 }
 // The journal opens over the page, on this passage. The book stays open
 // underneath, at the same place, and going back uncovers it.
@@ -2983,7 +3093,7 @@ function updatePassageSheet() {
     button.setAttribute("aria-pressed", String(button.dataset.psTool === sheet.tool));
   }
   const names = passageJournalNames(p);
-  els.passageSheet.querySelector(".ps-status").textContent = sheet.notice || (names.length ? `In ${names.join(", ")}` : "Unfiled");
+  els.passageSheet.querySelector(".ps-status").textContent = refusedText(p) || sheet.notice || (names.length ? `In ${names.join(", ")}` : "Unfiled");
   placeReaderSheets();
 }
 function setSheetTool(tool) {
@@ -3206,6 +3316,7 @@ els.visitPlace.addEventListener("click", () => {
 
 // A journal or passage changed, here or on another device.
 function onJournalChange() {
+  renderSyncNotice();
   syncMarks();
   updatePassageSheet();
   if (tocTab === "passages" && !els.tocView.classList.contains("hidden") && document.activeElement !== els.passagesSearch) renderPassagesPanel();
@@ -3222,6 +3333,7 @@ document.addEventListener("pointerdown", (e) => {
 });
 els.readerClose.addEventListener("click", leaveReader);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshOpenReaderProgress(); });
+window.addEventListener("online", flushPlaces);
 window.addEventListener("focus", refreshOpenReaderProgress);
 els.tocToggle.addEventListener("click", openTocView);
 els.readerCollapse.addEventListener("click", hideReaderChrome);
@@ -3414,7 +3526,7 @@ els.refreshLibrary.addEventListener("click", async () => {
     setLibraryData(res);
     renderSections();
   } catch (e) {
-    els.library.innerHTML = `<div class="lib-empty">Couldn't refresh library: ${escapeHtml(e.message)}</div>`;
+    showLibraryError("Couldn't refresh library", e);
   } finally {
     els.refreshLibrary.disabled = false;
   }
@@ -3446,6 +3558,47 @@ async function loadIrcStatus() {
     els.openDownload.title = "Add books — IRC status unknown";
   }
 }
+// ---- What hasn't been loaded or saved ---------------------------------------
+// One line at the top of the library for everything that went wrong between
+// this device and the server, so that a book that looks unread, or a journal
+// that isn't there, is never left unexplained.
+const RECOVERY_SEEN_KEY = "ebook-library.recoverySeen";
+function joinWords(list) { return list.length < 2 ? list.join("") : `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}`; }
+function renderSyncNotice() {
+  const journal = store.syncState();
+  const lines = [];
+  const missing = [libraryFailed && "library", progressFailed && "reading places", journal.failed && "journals"].filter(Boolean);
+  if (missing.length) lines.push(`Couldn't load your ${joinWords(missing)}. What you see is what this device last knew.`);
+  const waiting = [];
+  if (unsavedPlaces.size) waiting.push(`${unsavedPlaces.size} reading place${unsavedPlaces.size === 1 ? "" : "s"}`);
+  if (journal.failed && journal.waiting) waiting.push(`${journal.waiting} journal change${journal.waiting === 1 ? "" : "s"}`);
+  if (waiting.length) lines.push(`Waiting to be sent: ${joinWords(waiting)}.`);
+  if (journal.refused) lines.push(`${journal.refused} journal change${journal.refused === 1 ? "" : "s"} couldn't be saved on the server and ${journal.refused === 1 ? "is" : "are"} kept on this device only.`);
+  els.syncNotice.classList.toggle("hidden", !lines.length);
+  if (els.syncNoticeMessage.textContent !== lines.join(" ")) els.syncNoticeMessage.textContent = lines.join(" ");
+
+  let seen = "";
+  try { seen = localStorage.getItem(RECOVERY_SEEN_KEY) || ""; } catch {}
+  const recovered = progress.recovered;
+  els.recoveryNotice.classList.toggle("hidden", !recovered || recovered.at === seen);
+  if (!recovered) return;
+  const from = recovered.restored_from ? new Date(recovered.restored_from).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "";
+  els.recoveryNoticeMessage.textContent = from
+    ? `The file with your reading places was damaged. HonLib went back to the copy from ${from} and kept the damaged file.`
+    : "The file with your reading places was damaged and there was no earlier copy to go back to. HonLib kept the damaged file.";
+}
+els.recoveryNoticeDismiss.addEventListener("click", () => {
+  try { localStorage.setItem(RECOVERY_SEEN_KEY, progress.recovered?.at || ""); } catch {}
+  els.recoveryNotice.classList.add("hidden");
+});
+els.syncNoticeRetry.addEventListener("click", async () => {
+  els.syncNoticeRetry.disabled = true;
+  try { await store.retry(); await loadLibrary(); } finally { els.syncNoticeRetry.disabled = false; }
+});
+// Something is waiting to go out: keep trying while the app is open, whether or
+// not the browser ever says it is back online.
+setInterval(() => { if (!document.hidden && unsavedPlaces.size) flushPlaces(); }, 15000);
+
 // ---- Update notice -------------------------------------------------------
 // Compare the build stamped into the bundle we were served with the one the
 // server is offering. Current Android shells expose an explicit apply action
