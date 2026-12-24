@@ -171,6 +171,13 @@ class TwoMemberTests(ClubTestCase):
             self.client.get("/api/library")
             self.assertEqual(self.library_book("sam")["club_id"], mine["club_id"])
 
+    def test_every_member_can_write_in_the_shared_folders(self):
+        self.stage("alex")
+        with self.as_member("alex"):
+            self.import_staged("download.epub", book_club=True)
+            for folder in (self.club_dir, self.club_dir / "progress", self.club_dir / "inbox", self.club_dir / "inbox" / "sam"):
+                self.assertEqual(folder.stat().st_mode & 0o777, 0o777, folder)
+
     def test_a_repeat_delivery_is_dropped(self):
         self.stage("alex")
         with self.as_member("alex"):

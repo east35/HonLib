@@ -63,6 +63,8 @@ const outbox = new Map();
 const refused = new Map();
 const listeners = new Set();
 let failed = false;
+// The server answers but can't save, so changes stay here.
+let unsent = false;
 let cursor = null;
 let loaded = false;
 let syncing = null;
@@ -233,7 +235,7 @@ async function flushOutbox() {
     const kind = key.split("/")[0];
     let result;
     try { result = await transport.push(kind, doc); }
-    catch { break; } // unreachable: keep everything, try again on the next sync
+    catch { unsent = true; return changed; } // keep everything, try again on the next sync
     // Only clear the entry if it wasn't replaced by a newer edit while this
     // one was in flight.
     const latest = outbox.get(key) === doc;
@@ -245,6 +247,7 @@ async function flushOutbox() {
     if (latest) { outbox.delete(key); saveOutbox(); }
     if (result.doc && adopt(kind, result.doc)) changed = true;
   }
+  unsent = false;
   return changed;
 }
 
@@ -254,6 +257,7 @@ export function sync() {
   if (syncing) return syncing;
   syncing = (async () => {
     let changed = false;
+    const before = unsent;
     try {
       changed = await flushOutbox();
       const data = await transport.pull(cursor);
@@ -267,7 +271,7 @@ export function sync() {
       if (!failed) { failed = true; changed = true; }
     }
     finally { syncing = null; }
-    if (changed) notify();
+    if (changed || unsent !== before) notify();
     return changed;
   })();
   return syncing;
@@ -285,14 +289,14 @@ export function initStore() {
   // network again, without waiting for the next edit.
   window.addEventListener("online", () => sync());
   // A browser on the same network as a server that went away is never offline.
-  setInterval(() => { if (failed && !pollTimer && !document.hidden) sync(); }, 15000);
+  setInterval(() => { if ((failed || unsent) && !pollTimer && !document.hidden) sync(); }, 15000);
   return sync();
 }
 export function isLoaded() { return loaded; }
 export function pendingCount() { return outbox.size; }
 // How this device stands with the server: whether the last attempt to reach it
 // failed, how many changes are waiting, and how many it wouldn't take.
-export function syncState() { return { failed, waiting: outbox.size, refused: refused.size }; }
+export function syncState() { return { failed, unsent, waiting: outbox.size, refused: refused.size }; }
 export function refusedReason(kind, id) { return refused.get(`${kind}/${id}`)?.reason || ""; }
 export function retry() {
   for (const [key, { doc }] of refused) if (!outbox.has(key)) outbox.set(key, doc);

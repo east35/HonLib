@@ -14,6 +14,11 @@ case "$PUID$PGID" in
   *[!0-9]*) echo "PUID and PGID must be numbers: see 'id -u' and 'id -g'." >&2; exit 1 ;;
 esac
 
+# The book club folder is shared with copies that may run as another user.
+if [ -d "${EBOOK_LIB_CLUB_DIR:-}" ]; then
+  find "$EBOOK_LIB_CLUB_DIR" -xdev -type d -uid 0 -exec chmod 0777 {} + 2>/dev/null || true
+fi
+
 for dir in "${EBOOK_LIB_CONFIG_DIR:-}" "${EBOOK_LIB_JOURNAL_DIR:-}" "${EBOOK_LIB_STAGING:-}" \
            "${EBOOK_LIB_FOLDER:-}" "${EBOOK_LIB_CLUB_DIR:-}"; do
   [ -n "$dir" ] && [ -d "$dir" ] || continue

@@ -1,3 +1,4 @@
+import errno
 import hashlib
 import hmac
 import json
@@ -79,7 +80,7 @@ sync_throttle = access_control.Throttle()
 COOKIE_SECURE = os.environ.get("EBOOK_LIB_COOKIE_SECURE") == "1"
 CROSSPOINT_SYNC_USERNAME = os.environ.get("EBOOK_LIB_CROSSPOINT_SYNC_USERNAME") or ""
 CROSSPOINT_SYNC_PASSWORD = os.environ.get("EBOOK_LIB_CROSSPOINT_SYNC_PASSWORD") or ""
-PUBLIC_PATHS = {"/login", "/style.css", "/manifest.webmanifest", "/sw.js", "/favicon.ico"}
+PUBLIC_PATHS = {"/login", "/signed-out.js", "/style.css", "/manifest.webmanifest", "/sw.js", "/favicon.ico"}
 PUBLIC_PREFIXES = ("/img/", "/vendor/")
 
 
@@ -143,13 +144,13 @@ def _security_headers(response):
     return response
 
 
-ACCESS_HTML = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>HonLib — sign in</title><style>:root{--bg:#fff;--fg:#000}@media(prefers-color-scheme:dark){:root{--bg:#000;--fg:#fff}}*{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}.wrap{min-height:100%;display:flex;align-items:center;justify-content:center;padding:24px}form{width:100%;max-width:320px;border:2px solid var(--fg);padding:24px;display:flex;flex-direction:column;gap:14px}h1{margin:0;font-size:22px}input{background:var(--bg);color:var(--fg);border:2px solid var(--fg);padding:12px 14px;font-size:16px}button{background:var(--fg);color:var(--bg);border:2px solid var(--fg);padding:12px 14px;font-size:15px;font-weight:700;cursor:pointer}.err{font-size:13px;font-weight:700}p{margin:0}a{color:inherit}</style></head><body><div class="wrap"><form method="post" action="{{ action }}"><h1>HonLib</h1><p>{{ message }}</p>{% if show_user %}<input name="username" type="text" placeholder="Username" autocomplete="username" autofocus>{% endif %}{% if ask_current %}<input name="{{ 'current' if ask_new else 'password' }}" type="password" placeholder="{{ 'Current password' if ask_new else 'Password' }}" aria-label="{{ 'Current password' if ask_new else 'Password' }}" autocomplete="current-password" required {% if not show_user %}autofocus{% endif %}>{% endif %}{% if ask_new %}<input name="new" type="password" placeholder="New password" aria-label="New password" autocomplete="new-password" minlength="{{ min_length }}" required {% if not ask_current %}autofocus{% endif %}><input name="again" type="password" placeholder="New password again" aria-label="New password again" autocomplete="new-password" required>{% endif %}{% if error %}<div class="err" role="alert">{{ error }}</div>{% endif %}<button type="submit">{{ button }}</button>{% if ask_current and ask_new %}<a href="/">Back to library</a>{% endif %}</form></div></body></html>"""
+ACCESS_HTML = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>HonLib — sign in</title><style>:root{--bg:#fff;--fg:#000}@media(prefers-color-scheme:dark){:root{--bg:#000;--fg:#fff}}*{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}.wrap{min-height:100%;display:flex;align-items:center;justify-content:center;padding:24px}form{width:100%;max-width:320px;border:2px solid var(--fg);padding:24px;display:flex;flex-direction:column;gap:14px}h1{margin:0;font-size:22px}input{background:var(--bg);color:var(--fg);border:2px solid var(--fg);padding:12px 14px;font-size:16px}button{background:var(--fg);color:var(--bg);border:2px solid var(--fg);padding:12px 14px;font-size:15px;font-weight:700;cursor:pointer}.err{font-size:13px;font-weight:700}p{margin:0}a{color:inherit}</style></head><body><div class="wrap"><form method="post" action="{{ action }}"><h1>HonLib</h1><p>{{ message }}</p>{% if show_user %}<input name="username" type="text" placeholder="Username" autocomplete="username" autofocus>{% endif %}{% if ask_current %}<input name="{{ 'current' if ask_new else 'password' }}" type="password" placeholder="{{ 'Current password' if ask_new else 'Password' }}" aria-label="{{ 'Current password' if ask_new else 'Password' }}" autocomplete="current-password" required {% if not show_user %}autofocus{% endif %}>{% endif %}{% if ask_new %}<input name="new" type="password" placeholder="New password" aria-label="New password" autocomplete="new-password" minlength="{{ min_length }}" required {% if not ask_current %}autofocus{% endif %}><input name="again" type="password" placeholder="New password again" aria-label="New password again" autocomplete="new-password" required>{% endif %}{% if error %}<div class="err" role="alert">{{ error }}</div>{% endif %}<button type="submit">{{ button }}</button>{% if ask_current and ask_new %}<a href="/">Back to library</a>{% endif %}</form></div>{% if signed_out %}<script src="/signed-out.js"></script>{% endif %}</body></html>"""
 
 
 def _access_page(action, message, button, *, error="", status=200, wait=0, **fields):
     response = app.make_response(render_template_string(
         ACCESS_HTML, action=action, message=message, button=button, error=error,
-        min_length=access_control.MIN_PASSWORD, **fields))
+        min_length=access_control.MIN_PASSWORD, signed_out=action == "/login", **fields))
     response.status_code = 429 if wait else status
     if wait:
         response.headers["Retry-After"] = str(wait)
@@ -402,6 +403,67 @@ def current_staging_folder():
     return STAGING_FOLDER
 
 
+def _folders():
+    return {
+        "books": current_library_folder(), "staging": current_staging_folder(), "settings": CONFIG_DIR,
+        "journal": journal.JOURNAL_DIR, "book club": club.CLUB_DIR if club.enabled() else None,
+    }
+
+
+def _can_write(path):
+    path = Path(path).absolute()
+    while not path.exists() and path != path.parent:
+        path = path.parent
+    return os.access(path, os.W_OK)
+
+
+def _cant_write(name):
+    fix = ("Set PUID and PGID in .env to that folder's owner, then start HonLib again."
+           if CONTAINER_MODE else "Check that the user it runs as may write there.")
+    return f"HonLib can't write to its {name} folder. {fix}"
+
+
+def _write_problem(error):
+    """What to tell the reader when `error` came from a folder HonLib may not
+    write to, else None."""
+    while error is not None and not isinstance(error, OSError):
+        error = error.__cause__
+    if error is None or error.errno not in (errno.EACCES, errno.EPERM, errno.EROFS):
+        return None
+    for path in (error.filename2, error.filename):
+        if not isinstance(path, (str, os.PathLike)) or _can_write(Path(path).parent):
+            continue
+        for name, root in _folders().items():
+            root = root and Path(root).resolve()
+            if root and (root == Path(path).resolve() or root in Path(path).resolve().parents):
+                return _cant_write(name)
+    return None
+
+
+@app.errorhandler(OSError)
+def os_error(error):
+    problem = _write_problem(error)
+    if not problem:
+        raise error
+    app.logger.error("%s", error)
+    return jsonify({"ok": False, "error": problem}), 503
+
+
+def _add_places(books):
+    """Put each book's place on it. The books are worth showing without."""
+    try:
+        progress.follow_books(books)
+        places = progress.load_progress()["books"]
+    except progress.ProgressUnavailable as e:
+        app.logger.error("%s: %s", e, e.__cause__)
+        places = {}
+    for book in books:
+        place = places.get(book["id"], {})
+        book["percent"] = float(place.get("percent") or 0)
+        book["last_opened"] = place.get("last_opened")
+    return books
+
+
 def _book_path_by_id(book_id):
     book = library.find_book_by_id(current_library_folder(), book_id)
     return library.resolve_book_path(current_library_folder(), book["path"]), book
@@ -611,7 +673,7 @@ def run_url_download(jid, url):
             raise ValueError("Downloaded file is not a valid EPUB")
         finish_job(jid, True, result={"path": str(dest)})
     except Exception as e:
-        finish_job(jid, False, str(e))
+        finish_job(jid, False, _write_problem(e) or str(e))
 
 
 def run_irc_search(jid, query):
@@ -631,7 +693,7 @@ def run_irc_download(jid, result):
             raise ValueError("Downloaded file is not a valid EPUB")
         finish_job(jid, True, result={"path": str(dest)})
     except Exception as e:
-        finish_job(jid, False, str(e))
+        finish_job(jid, False, _write_problem(e) or str(e))
 
 
 @app.route("/")
@@ -825,7 +887,7 @@ def _trim_dictionary(word, entries):
 @app.errorhandler(progress.ProgressUnavailable)
 def progress_unavailable(error):
     app.logger.error("%s: %s", error, error.__cause__)
-    return jsonify({"ok": False, "error": str(error)}), 503
+    return jsonify({"ok": False, "error": _write_problem(error) or str(error)}), 503
 
 
 @app.route("/api/progress", methods=["GET"])
@@ -988,7 +1050,13 @@ def cancel_job(jid):
 
 @app.route("/api/features")
 def features():
-    return jsonify({"irc": HAS_IRC, "signed_in": access.enabled, "can_change_password": access.can_change})
+    # Books and staging say so when something is done with them, and a books
+    # folder may be read-only on purpose. In these, a save fails unseen.
+    shared = club.shared_folders() if club.enabled() else []
+    cant_write = [name for name, paths in (("settings", [CONFIG_DIR]), ("journal", [journal.JOURNAL_DIR]), ("book club", shared))
+                  if not all(_can_write(path) for path in paths)]
+    return jsonify({"irc": HAS_IRC, "signed_in": access.enabled, "can_change_password": access.can_change,
+                    "cant_write": [_cant_write(name) for name in cant_write]})
 
 
 @app.route("/api/irc/status")
@@ -1038,7 +1106,7 @@ def discard_staged_book(staging_id):
     except FileNotFoundError:
         return jsonify({"ok": False, "error": "Staged book not found"}), 404
     except OSError as e:
-        return jsonify({"ok": False, "error": f"Could not discard it: {e.strerror or e}"}), 500
+        return jsonify({"ok": False, "error": _write_problem(e) or f"Could not discard it: {e.strerror or e}"}), 500
     return jsonify({"ok": True})
 
 
@@ -1079,7 +1147,7 @@ def upload_to_staging():
             os.replace(tmp, dest)
     except OSError as e:
         app.logger.exception("Upload failed")
-        return jsonify({"ok": False, "error": f"Could not save it: {e.strerror or e}"}), 500
+        return jsonify({"ok": False, "error": _write_problem(e) or f"Could not save it: {e.strerror or e}"}), 500
     finally:
         tmp.unlink(missing_ok=True)
     return jsonify({"ok": True, "filename": dest.name})
@@ -1149,8 +1217,7 @@ def import_staged_book(staging_id):
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(src), str(dest))
         shared_with = club.share_book(dest) if book_club else []
-        books = library.refresh_library(current_library_folder())
-        progress.follow_books(books)
+        books = _add_places(library.refresh_library(current_library_folder()))
         _club_publish(books)  # also keeps the partner's duplicate check current
         return jsonify({
             "ok": True,
@@ -1160,34 +1227,22 @@ def import_staged_book(staging_id):
             "shared_with": [club.display_name(m) for m in shared_with],
         })
     except Exception as e:
-        return jsonify({"ok": False, "error": str(e)}), 500
+        return jsonify({"ok": False, "error": _write_problem(e) or str(e)}), 500
 
 
 @app.route("/api/library")
 def list_library():
     if not _club_collect():
         _club_publish()
-    books = library.scan_library(current_library_folder(), use_cache=True)
-    progress.follow_books(books)
-    prog = progress.load_progress().get("books", {})
-    for book in books:
-        p = prog.get(book["id"], {})
-        book["percent"] = float(p.get("percent") or 0)
-        book["last_opened"] = p.get("last_opened")
+    books = _add_places(library.scan_library(current_library_folder(), use_cache=True))
     return jsonify({"folder": current_library_folder(), "books": books, "groups": library.group_books(books)})
 
 
 @app.route("/api/library/refresh", methods=["POST"])
 def refresh_library():
     _club_collect()
-    books = library.refresh_library(current_library_folder())
-    progress.follow_books(books)
+    books = _add_places(library.refresh_library(current_library_folder()))
     _club_publish(books)
-    prog = progress.load_progress().get("books", {})
-    for book in books:
-        p = prog.get(book["id"], {})
-        book["percent"] = float(p.get("percent") or 0)
-        book["last_opened"] = p.get("last_opened")
     return jsonify({"folder": current_library_folder(), "books": books, "groups": library.group_books(books)})
 
 
@@ -1209,16 +1264,15 @@ def delete_book(book_id):
         library.refresh_library(current_library_folder())
         return jsonify({"ok": False, "error": "Book not found"}), 404
     except OSError as e:
-        return jsonify({"ok": False, "error": f"Could not delete book: {e.strerror or str(e)}"}), 500
+        return jsonify({"ok": False, "error": _write_problem(e) or f"Could not delete book: {e.strerror or str(e)}"}), 500
 
-    progress.delete_book_data(book_id)
-    books = library.refresh_library(current_library_folder())
+    try:
+        progress.delete_book_data(book_id)
+    except progress.ProgressUnavailable as e:
+        # The book is gone either way, and that is what was asked.
+        app.logger.error("%s: %s", e, e.__cause__)
+    books = _add_places(library.refresh_library(current_library_folder()))
     _club_publish(books)
-    prog = progress.load_progress().get("books", {})
-    for remaining in books:
-        saved = prog.get(remaining["id"], {})
-        remaining["percent"] = float(saved.get("percent") or 0)
-        remaining["last_opened"] = saved.get("last_opened")
     return jsonify({
         "ok": True,
         "deleted": {"id": book_id, "title": book.get("title") or path.stem},
@@ -1367,7 +1421,7 @@ def add_book_to_club(book_id):
             library.write_club_id(path, club.new_club_id())
         shared_with = club.share_book(path)
     except Exception as e:
-        return jsonify({"ok": False, "error": str(e)}), 500
+        return jsonify({"ok": False, "error": _write_problem(e) or str(e)}), 500
     books = library.refresh_library(current_library_folder())
     _club_publish(books)
     return jsonify({"ok": True, "shared_with": [club.display_name(m) for m in shared_with]})

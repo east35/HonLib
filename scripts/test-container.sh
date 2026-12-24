@@ -58,6 +58,17 @@ is "the club folder and name arrive" "$(as_root 'stat -c %u /t/club/progress/ale
 is "a setting compose doesn't name arrives" "$(compose exec -T honlib printenv EBOOK_LIB_IRC_NICK)" "from-the-file"
 is "folders inside the container are fixed" "$(compose exec -T honlib printenv EBOOK_LIB_CLUB_DIR EBOOK_LIB_FOLDER | tr '\n' ' ')" "/data/club /data/books "
 
+# A second club copy that runs as someone else leaves a file in alex's inbox.
+docker run --rm -e PUID=2234 -e EBOOK_LIB_CLUB_DIR=/data/club -e EBOOK_LIB_MEMBER=sam -v "$TMP/club:/data/club" "$IMAGE" python -c '
+import club
+club.publish_progress([], {}, None)
+club._shared_folder(club.CLUB_DIR / "inbox" / "alex")
+(club.CLUB_DIR / "inbox" / "alex" / "x.epub").write_text("not a book")'
+is "both club copies can write" "$(as_root 'stat -c %u /t/club/progress/*.json | sort | tr "\n" " "')" "1234 2234 "
+curl --fail --silent "http://127.0.0.1:$PORT/api/library" >/dev/null
+is "a copy clears its inbox whoever filled it" "$(as_root 'ls /t/club/inbox/alex | wc -l')" "0"
+is "no folder is reported" "$(curl --silent "http://127.0.0.1:$PORT/api/features" | grep -c '"cant_write":\[\]')" "1"
+
 is "without PUID nothing changes" "$(docker run --rm "$IMAGE" id -u)" "0"
 is "a started-as user is kept" "$(docker run --rm --user 77 -e PUID=1234 "$IMAGE" id -u)" "77"
 as_root "chown 4321:4321 /t/data/books"
