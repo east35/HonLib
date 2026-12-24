@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import app
+import club
 import journal
 import library
 
@@ -448,6 +449,55 @@ class JournalApiTests(unittest.TestCase):
 
         self.assertEqual(len(self.client.get("/api/journal/search?q=hobbit").get_json()["passages"]), 1)
         self.assertEqual(self.client.get("/api/journal/search?q=dragon").get_json()["passages"], [])
+
+    def test_club_feed_shares_existing_passages_and_follows_edits_and_deletions(self):
+        shared_id = "a" * 32
+        make_epub(self.books / "mine.epub", identifier="urn:club-reader")
+        library.write_club_id(self.books / "mine.epub", shared_id)
+        [local] = library.refresh_library(self.books)
+        partner_books = [
+            {**local, "id": "partner-copy", "key": "id:partner-edition"},
+            {**local, "id": "private-copy", "key": "id:private-book", "club_id": None},
+        ]
+        theirs = passage(
+            note="Their note",
+            journals=["private-journal-id"],
+            source={"book_id": "old-path", "book_key": "id:partner-edition", "cfi": "epubcfi(/6/4)"},
+        )
+        private = passage("private-passage", source={"book_key": "id:private-book"})
+        mine = passage("local-passage", source={"book_id": local["id"], "book_key": local["key"]})
+        self.store.put("passages", mine)
+        folder = self.books.parent / "club"
+        with patch.object(club, "CLUB_DIR", folder), patch.object(club, "MEMBER", "alice"):
+            club.publish_progress([], {}, None)
+            with patch.object(club, "MEMBER", "bob"):
+                club.publish_progress([], {}, None)
+                club.publish_journal(partner_books, [theirs, private])
+            feed = self.client.get("/api/journal/sync").get_json()
+            shared = feed["club_journal"]
+            self.assertEqual(feed["passages"], [mine])
+            self.assertEqual(shared["own"], {mine["id"]: shared_id})
+            self.assertEqual(shared["journals"][0]["id"], f"club-{shared_id}")
+            [entry] = shared["passages"]
+            self.assertEqual(entry["club_author"], "Bob")
+            self.assertEqual(entry["note"], "Their note")
+            self.assertEqual(entry["source"]["book_id"], local["id"])
+            self.assertEqual(entry["source"]["cfi"], theirs["source"]["cfi"])
+            self.assertEqual(entry["journals"], [f"club-{shared_id}"])
+            self.assertNotIn("context", entry)
+            self.assertEqual(self.client.post(f"/api/journal/passages/{entry['id']}", json=entry).status_code, 400)
+            self.assertEqual(self.client.get("/api/club/journal").get_json(), shared)
+
+            with patch.object(club, "MEMBER", "bob"):
+                club.publish_journal(partner_books, [{**theirs, "note": "Edited"}])
+            changed = self.client.get(f"/api/journal/sync?since={feed['cursor']}").get_json()
+            self.assertEqual(changed["passages"], [])
+            [edited] = changed["club_journal"]["passages"]
+            self.assertEqual((edited["id"], edited["note"]), (entry["id"], "Edited"))
+
+            with patch.object(club, "MEMBER", "bob"):
+                club.publish_journal(partner_books, [])
+            self.assertEqual(self.client.get("/api/club/journal").get_json()["passages"], [])
 
     def test_export_downloads_markdown_named_after_the_journal(self):
         j = a_journal(name="Middle-earth: notes")

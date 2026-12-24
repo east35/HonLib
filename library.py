@@ -381,6 +381,9 @@ def _scan_library_uncached(root):
             "key": book_key_for(meta),
             "path": rel,
             "filename": path.name,
+            # Staging makes its final metadata/cover edit immediately before
+            # moving the EPUB here, so mtime is HonLib's import timestamp.
+            "added_at": int(path.stat().st_mtime),
             "group": parent,
             "title": meta["title"],
             "author": meta["author"],

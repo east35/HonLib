@@ -32,7 +32,7 @@ let allBooks = [];
 // so reopening the app always shows the whole library.
 let libView = JSON.parse(localStorage.getItem("ebook-library.libview") || '{"view":"cover","sort":"series","dir":"asc"}');
 // "series" is the default; sanitize any stale stored values.
-if (!["series", "title", "author", "genre"].includes(libView.sort)) libView.sort = "series";
+if (!["series", "title", "author", "genre", "added"].includes(libView.sort)) libView.sort = "series";
 if (libView.view !== "table") libView.view = "cover";
 if (libView.dir !== "desc") libView.dir = "asc";
 // Open shelves are the default; folding ones are each device's own choice.
@@ -536,6 +536,7 @@ function bookKind(b) { return isFinished(b) ? "complete" : isInProgress(b) ? "in
 const ORDER_KEYS = {
   title: (b) => b.title || "",
   genre: (b) => b.genre || "",
+  added: (b) => b.added_at || 0,
 };
 function firstLetter(s) {
   const c = (s || "").trim().charAt(0).toUpperCase();
@@ -554,8 +555,10 @@ function authorsOf(b) { return b.authors?.length ? b.authors : b.author ? [b.aut
 function authorSearchText(b) {
   return authorsOf(b).map((a) => { const [last, ...first] = a.split(", "); return `${a} ${first.join(" ")} ${last}`; }).join(" ");
 }
-// Series names already in the library, for the Series suggestions when
-// importing a book.
+// Names already in the library, for the Author and Series suggestions when
+// importing a book. Author names are supplied in HonLib's canonical
+// "Last, First" display order.
+function knownAuthorNames() { return browseEntries("author").map((e) => e.name); }
 function knownSeriesNames() { return browseEntries("series").map((e) => e.name); }
 const SECTION_KEYS = {
   title: (b) => firstLetter(b.title),
@@ -579,7 +582,13 @@ function sortBooks(books) {
   const key = ORDER_KEYS[libView.sort] || ORDER_KEYS.title;
   const dir = libView.dir === "desc" ? -1 : 1;
   return [...books].sort((a, b) => {
-    const ka = key(a).trim(), kb = key(b).trim();
+    const rawA = key(a), rawB = key(b);
+    if (libView.sort === "added") {
+      const ka = Number(rawA) || 0, kb = Number(rawB) || 0;
+      if (!ka !== !kb) return ka ? -1 : 1; // unknown dates always come last
+      return (ka - kb) * dir;
+    }
+    const ka = String(rawA).trim(), kb = String(rawB).trim();
     if (!ka !== !kb) return ka ? -1 : 1;   // blanks always sort to the end
     return ka.localeCompare(kb, undefined, { sensitivity: "base", numeric: true }) * dir;
   });
@@ -591,8 +600,14 @@ function sectionize(books, sort) {
   const out = [];
   let cur = null;
   for (const b of books) {
-    const name = keyFn(b);
-    if (!cur || cur.name !== name) { cur = { name, books: [] }; out.push(cur); }
+    let name = keyFn(b), key = name, year = null;
+    if (sort === "added") {
+      const date = b.added_at ? new Date(b.added_at * 1000) : null;
+      year = date ? String(date.getFullYear()) : "Date unknown";
+      name = date ? date.toLocaleDateString(undefined, { month: "long" }) : "Date unknown";
+      key = date ? `${year}-${date.getMonth()}` : "unknown";
+    }
+    if (!cur || cur.key !== key) { cur = { key, name, year, books: [] }; out.push(cur); }
     cur.books.push(b);
   }
   return out;
@@ -626,8 +641,11 @@ function renderTableRow(b, kind) {
   let status = "";
   if (kind === "inprogress") status = fmtPercent(b.percent);
   else if (kind === "complete") status = "Finished";
+  const added = libView.sort === "added" && b.added_at
+    ? new Date(b.added_at * 1000).toLocaleDateString(undefined, { month: "long", day: "numeric" })
+    : "";
   tr.innerHTML = `<td class="c-cover">${cover}</td>` +
-    `<td class="c-title"><span class="row-title">${escapeHtml(b.title)}</span>${clubBookOf(b) ? '<span class="row-club-badge">Club</span>' : ""}</td>` +
+    `<td class="c-title"><span class="row-title">${escapeHtml(b.title)}</span>${added ? `<span class="row-meta">Added ${escapeHtml(added)}</span>` : ""}${clubBookOf(b) ? '<span class="row-club-badge">Club</span>' : ""}</td>` +
     `<td class="c-author">${escapeHtml(b.author || "")}</td>` +
     `<td class="c-status"><span class="row-status">${escapeHtml(status)}</span>${bookActionsButton(b, "row-menu")}</td>`;
   tr.addEventListener("click", () => openReader(b));
@@ -670,9 +688,14 @@ function renderSections() {
     els.finishedSection.classList.toggle("hidden", !finished.length);
     if (finished.length) fillBooks(els.finished, finished, "complete");
   }
-  els.library.className = folding ? "" : "library";
+  els.library.className = `${folding ? "" : "library"}${libView.sort === "added" ? " added-view" : ""}`.trim();
   els.library.innerHTML = allBooks.length ? "" : `<div class="shelf-books"><div class="lib-empty">No EPUBs found in the library folder.</div></div>`;
+  let lastYear = null;
   for (const shelf of shelvesFor(allBooks)) {
+    if (libView.sort === "added" && shelf.year !== lastYear) {
+      appendYearDivider(els.library, shelf.year);
+      lastYear = shelf.year;
+    }
     if (folding) appendFoldingShelf(shelf, home ? "library" : null);
     else appendGroupBlock(els.library, shelf.name, shelf.books, "library", shelf.name);
   }
@@ -681,10 +704,17 @@ function renderSections() {
 // Search and filter results never fold: they are what was asked for.
 function renderResults() {
   const books = allBooks.filter(bookMatchesFilter);
-  els.flatResults.className = "";
+  els.flatResults.className = libView.sort === "added" ? "added-view" : "";
   els.flatResults.innerHTML = "";
   if (!books.length) { els.flatResults.innerHTML = `<div class="lib-empty">${libIsFiltered() ? "No books match your search and filters." : "No EPUBs found in the library folder."}</div>`; return; }
-  for (const shelf of shelvesFor(books)) appendGroupBlock(els.flatResults, shelf.name, shelf.books, null, shelf.name);
+  let lastYear = null;
+  for (const shelf of shelvesFor(books)) {
+    if (libView.sort === "added" && shelf.year !== lastYear) {
+      appendYearDivider(els.flatResults, shelf.year);
+      lastYear = shelf.year;
+    }
+    appendGroupBlock(els.flatResults, shelf.name, shelf.books, null, shelf.name);
+  }
 }
 function clearSearchAndFilters() {
   clearTimeout(libSearchTimer);
@@ -741,8 +771,14 @@ function shelvesOf(book) {
   return shelvesFor(allBooks).filter((s) => s.books.some((b) => b.id === book.id)).map((s) => s.name);
 }
 const CHEVRON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 9l7 7 7-7" /></svg>';
-function appendFoldingShelf({ name, books }, kind) {
-  const id = `${libView.sort}:${name}`;
+function appendYearDivider(container, year) {
+  const divider = document.createElement("div");
+  divider.className = "year-divider";
+  divider.textContent = year;
+  container.appendChild(divider);
+}
+function appendFoldingShelf({ name, year, books }, kind) {
+  const id = `${libView.sort}:${year || ""}:${name}`;
   const shelf = document.createElement("details");
   shelf.className = "book-group shelf";
   shelf.dataset.group = name;
@@ -843,7 +879,9 @@ function updateLibControls() {
   els.viewToggle.querySelectorAll("[data-view]").forEach((b) => b.classList.toggle("active", b.dataset.view === (libView.view === "table" ? "table" : "cover")));
   els.shelvesToggle.querySelectorAll("[data-shelves]").forEach((b) => b.classList.toggle("active", b.dataset.shelves === libView.shelves));
   els.sortToggle.querySelectorAll("[data-sort]").forEach((b) => b.classList.toggle("active", b.dataset.sort === libView.sort));
-  els.sortDir.textContent = libView.dir === "desc" ? "Z → A" : "A → Z";
+  els.sortDir.textContent = libView.sort === "added"
+    ? (libView.dir === "desc" ? "Newest first" : "Oldest first")
+    : (libView.dir === "desc" ? "Z → A" : "A → Z");
   // "series" groups by folder in a fixed order, so direction doesn't apply.
   els.sortDir.disabled = libView.sort === "series";
   if (els.filterAuthor) els.filterAuthor.value = libFilter.author;
@@ -1153,8 +1191,14 @@ function renderClubPanel(book) {
       `<div class="club-bar"><div style="width:${Math.round(place.percent * 100)}%"></div></div></div>`;
   }).join("");
   const nudge = clubNudge(club);
+  const shared = store.clubJournalForBook({ ...book, club_id: clubId });
   panel.innerHTML = `<div class="club-head">Book club<span>${escapeHtml(club.name)}</span></div>${rows}` +
+    (shared ? '<button type="button" class="btn" data-open-club-journal>Open Club Journal</button>' : "") +
     (nudge ? `<div class="club-nudge">${escapeHtml(nudge.text)}</div>` : "");
+  panel.querySelector("[data-open-club-journal]")?.addEventListener("click", () => {
+    closeBookActions();
+    openJournal(shared.id);
+  });
 }
 
 // "Add to book club" for a book already on the shelf (staging has its own
@@ -1174,6 +1218,7 @@ function renderClubAction(book) {
     try {
       await api(`/api/book/${encodeURIComponent(book.id)}/club`, { method: "POST", body: "{}" });
       await loadClub();
+      await store.sync();
       renderSections();
       if (bookActionsBook) { renderClubPanel(bookActionsBook); renderClubAction(bookActionsBook); }
     } catch (e) {
@@ -1318,7 +1363,7 @@ function stagingForm(item) {
     <div class="staging-form">
       <div class="staging-grid">
         <label>Title<input data-meta="title" type="text" value="${escapeHtml(item.title || "")}" autocomplete="off"></label>
-        <label>Author<input data-meta="author" type="text" value="${escapeHtml(item.author || "")}" autocomplete="off"></label>
+        <label>Author<input data-meta="author" type="text" list="staging-author-options" value="${escapeHtml(item.author || "")}" autocomplete="off"></label>
         <label>Series<input data-meta="series" type="text" list="staging-series-options" value="${escapeHtml(item.series || "")}" autocomplete="off"></label>
         <label>Book #<input data-meta="series_index" type="text" inputmode="decimal" value="${escapeHtml(item.series_index || "")}" autocomplete="off"></label>
       </div>
@@ -1353,7 +1398,8 @@ function renderStaging(items) {
         </div>
       </div>
       ${item.id === stagingOpen ? stagingForm(item) : ""}
-    </div>`).join("") + `<datalist id="staging-series-options">${knownSeriesNames().map((name) => `<option value="${escapeHtml(name)}"></option>`).join("")}</datalist>`;
+    </div>`).join("") + `<datalist id="staging-author-options">${knownAuthorNames().map((name) => `<option value="${escapeHtml(name)}"></option>`).join("")}</datalist>` +
+    `<datalist id="staging-series-options">${knownSeriesNames().map((name) => `<option value="${escapeHtml(name)}"></option>`).join("")}</datalist>`;
   for (const item of items) {
     const row = els.stagingResults.querySelector(`[data-stage-id="${CSS.escape(item.id)}"]`);
     row.querySelector("[data-stage-open]")?.addEventListener("click", () => {
@@ -1554,6 +1600,8 @@ async function openReader(book, nextVisit = null) {
   ownWrites.delete(book.id);
   currentBook = book;
   updateUnsaved();
+  updateClubReaderPolling();
+  store.sync();
   updateVisitBar();
   els.reader.classList.remove("chrome-hidden");
   // Opening + parsing a book can take a few seconds; show a loading overlay so
@@ -1782,7 +1830,7 @@ function openTocView(tab = "contents") {
   else els.tocList.scrollTop = 0;
 }
 function closeTocView() { els.tocView.classList.add("hidden"); setPassagesPolling(false); }
-function closeReader() { stopClubPositions(); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); if (readerView) { readerView.close(); readerView.remove(); } readerView = null; currentBook = null; visit = null; lastRelocateMarker = null; pageTurnsSinceRefresh = 0; clearTimeout(refreshFlashTimer); els.reader.classList.remove("refresh-inverted"); closeTocView(); closeReaderPopups(); closeReaderSheets(); pendingSelection = null; heldTint = null; settledStart = null; carrying = false; pressed = null; sheetSpan = null; markRects.clear(); tints.clear(); drawnMarks.clear(); updateVisitBar(); els.reader.classList.add("hidden"); document.body.classList.remove("reader-open"); loadLibrary(); }
+function closeReader() { stopClubPositions(); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); if (readerView) { readerView.close(); readerView.remove(); } readerView = null; currentBook = null; updateClubReaderPolling(); visit = null; lastRelocateMarker = null; pageTurnsSinceRefresh = 0; clearTimeout(refreshFlashTimer); els.reader.classList.remove("refresh-inverted"); closeTocView(); closeReaderPopups(); closeReaderSheets(); pendingSelection = null; heldTint = null; settledStart = null; carrying = false; pressed = null; sheetSpan = null; markRects.clear(); tints.clear(); drawnMarks.clear(); updateVisitBar(); els.reader.classList.add("hidden"); document.body.classList.remove("reader-open"); loadLibrary(); }
 function saveReaderSettings() { localStorage.setItem("ebook-library.reader", JSON.stringify(readerSettings)); }
 // Measure a font's average glyph advance once (it never changes for a face), so
 // we can solve for the font size that yields a given characters-per-line measure.
@@ -2905,6 +2953,7 @@ function capturePassage(style, { keepSelection = false } = {}) {
   const created = !passage;
   if (!passage) {
     const filing = store.filingFor(currentBook);
+    const clubId = currentBook.club_id || store.clubJournalForBook(currentBook)?.club_id;
     let tocItem = null;
     try { tocItem = readerView.getProgressOf(pending.index, pending.range)?.tocItem; } catch {}
     passage = store.savePassage({
@@ -2919,6 +2968,7 @@ function capturePassage(style, { keepSelection = false } = {}) {
       source: {
         book_key: key,
         book_id: currentBook.id,
+        ...(clubId ? { club_id: clubId } : {}),
         title: currentBook.title || "",
         author: currentBook.author || "",
         series: store.bookSeries(currentBook),
@@ -2929,7 +2979,7 @@ function capturePassage(style, { keepSelection = false } = {}) {
       },
     });
     first = filing.first;
-    prompt = !filing.journals.length && !filingDismissed(key);
+    prompt = !clubId && !filing.journals.length && !filingDismissed(key);
   }
   if (!keepSelection) dropSelection();
   return { passage, created, first, prompt };
@@ -3067,7 +3117,18 @@ function passageMark(_rects, { id, doc, range }) {
   return g;
 }
 function bookPassages() {
-  return currentBook ? store.passagesForBook(store.bookKey(currentBook)).filter((p) => p.source?.cfi) : [];
+  if (!currentBook) return [];
+  return [...store.passagesForBook(store.bookKey(currentBook)), ...store.partnerPassagesForBook(currentBook)]
+    .filter((p) => p.source?.cfi);
+}
+function bookMarks() {
+  // The renderer has one mark per range. Prefer the reader's own mark when
+  // both members highlighted exactly the same words; list both in Passages.
+  const byCfi = new Map();
+  for (const p of bookPassages()) {
+    if (!p.club_author || !byCfi.has(p.source.cfi)) byCfi.set(p.source.cfi, p);
+  }
+  return [...byCfi.values()];
 }
 function drawMark(p) {
   drawnMarks.set(p.id, { cfi: p.source.cfi, sig: JSON.stringify(p.style || {}) });
@@ -3076,7 +3137,7 @@ function drawMark(p) {
 function drawSectionMarks(index) {
   // Rectangles recorded for a section that has since been unloaded are dead.
   for (const [id, mark] of markRects) if (!mark.doc?.defaultView) { markRects.delete(id); tints.delete(id); }
-  for (const p of bookPassages()) {
+  for (const p of bookMarks()) {
     let section = null;
     try { section = readerView.resolveCFI(p.source.cfi)?.index; } catch {}
     if (section === index) drawMark(p);
@@ -3086,7 +3147,7 @@ function drawSectionMarks(index) {
 // what is gone. Runs on every change, local or from another device.
 function syncMarks() {
   if (!readerView || !currentBook) return;
-  const wanted = new Map(bookPassages().map((p) => [p.id, p]));
+  const wanted = new Map(bookMarks().map((p) => [p.id, p]));
   const erased = new Set();
   for (const [id, drawn] of drawnMarks) {
     if (wanted.get(id)?.source.cfi === drawn.cfi) continue;
@@ -3207,9 +3268,9 @@ function updatePassageView(p) {
     : ids.map((id) => [id, `View in ${store.journal(id).name}`]);
   set(els.passageSheet.querySelector(".ps-bar"),
     links.map(([id, label]) => `<button type="button" data-ps-journal="${escapeHtml(id)}">${escapeHtml(label)}</button>`).join("") +
-    `<button type="button" data-ps-edit>Edit annotation</button>`);
+    (p.club_author ? "" : `<button type="button" data-ps-edit>Edit annotation</button>`));
   const names = passageJournalNames(p);
-  const details = [names.length ? `In ${names.join(", ")}` : "Unfiled", store.styleLabel(p.style), ...(p.tags || []).map((t) => `#${t}`)];
+  const details = [store.passageAuthor(p), names.length ? `In ${names.join(", ")}` : "Unfiled", store.styleLabel(p.style), ...(p.tags || []).map((t) => `#${t}`)];
   els.passageSheet.querySelector(".ps-status").textContent = [refusedText(p), ...details].filter(Boolean).join(" · ");
 }
 // The journal opens over the page, on this passage. The book stays open
@@ -3220,6 +3281,7 @@ function viewInJournal(passageId, journalId) {
   openJournal(journalId, { focus: passageId, overReader: true });
 }
 function openPassageSheet(id, tool = null, { notice = "", then = null } = {}) {
+  if (store.passage(id)?.club_author) { openPassageView(id); return; }
   closeReaderSheets();
   if (!store.passage(id)) return;
   // A passage made a moment ago is not drawn yet; it is where the selection was.
@@ -3338,8 +3400,7 @@ function panelJournalIds() {
   return [...ids];
 }
 function panelJournalPassages() {
-  const ids = panelJournalIds();
-  return store.passages().filter((p) => store.journalIdsOf(p).some((id) => ids.includes(id)));
+  return [...new Map(panelJournalIds().flatMap((id) => store.passagesInJournal(id)).map((p) => [p.id, p])).values()];
 }
 function panelPassages() {
   if (passagesScope === "book") return bookPassages().sort(comparePassagesInBook);
@@ -3379,7 +3440,7 @@ function renderPassagesPanel() {
   }
   els.passagesList.innerHTML = list.map((p) => {
     const s = p.source || {};
-    const meta = [s.book_key !== key ? s.title : "", s.chapter, `${Math.round((Number(s.percent) || 0) * 100)}% through`, store.styleLabel(p.style), ...(p.tags || []).map((t) => `#${t}`)];
+    const meta = [store.passageAuthor(p), s.book_key !== key ? s.title : "", s.chapter, `${Math.round((Number(s.percent) || 0) * 100)}% through`, store.styleLabel(p.style), ...(p.tags || []).map((t) => `#${t}`)];
     return `<button class="toc-item passage-item" data-passage-id="${escapeHtml(p.id)}"><span class="passage-item-quote">${quoteHtml(p, 220)}</span>` +
       `${p.note ? `<span class="passage-item-note">${escapeHtml(p.note)}</span>` : ""}<span class="bookmark-item-meta">${meta.filter(Boolean).map(escapeHtml).join(" · ")}</span></button>`;
   }).join("");
@@ -3511,8 +3572,19 @@ els.visitPlace.addEventListener("click", () => {
 });
 
 // A journal or passage changed, here or on another device.
+let clubReaderPolling = false;
+function updateClubReaderPolling() {
+  const on = !!(currentBook?.club_id || store.clubJournalForBook(currentBook));
+  if (on === clubReaderPolling) return;
+  clubReaderPolling = on;
+  if (on) store.startPolling(); else store.stopPolling();
+}
 function onJournalChange() {
   renderSyncNotice();
+  updateClubReaderPolling();
+  if (bookActionsBook && clubBookOf(bookActionsBook) && !$("#book-club-panel [data-open-club-journal]")) {
+    renderClubPanel(bookActionsBook);
+  }
   syncMarks();
   updatePassageSheet();
   if (tocTab === "passages" && !els.tocView.classList.contains("hidden") && document.activeElement !== els.passagesSearch) renderPassagesPanel();
@@ -3696,9 +3768,10 @@ els.shelvesToggle.addEventListener("click", (e) => {
 });
 els.sortToggle.addEventListener("click", (e) => {
   const b = e.target.closest("[data-sort]"); if (!b) return;
-  // Re-clicking the active sort flips direction; picking a new one starts at A→Z.
+  // Re-clicking the active sort flips direction. Dates start with newest;
+  // alphabetical sorts start at A→Z.
   if (b.dataset.sort === libView.sort && libView.sort !== "series") libView.dir = libView.dir === "desc" ? "asc" : "desc";
-  else { libView.sort = b.dataset.sort; libView.dir = "asc"; }
+  else { libView.sort = b.dataset.sort; libView.dir = b.dataset.sort === "added" ? "desc" : "asc"; }
   saveLibView(); updateLibControls(); renderSections();
 });
 els.sortDir.addEventListener("click", () => {

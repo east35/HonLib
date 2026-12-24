@@ -175,7 +175,9 @@ class TwoMemberTests(ClubTestCase):
         self.stage("alex")
         with self.as_member("alex"):
             self.import_staged("download.epub", book_club=True)
-            for folder in (self.club_dir, self.club_dir / "progress", self.club_dir / "inbox", self.club_dir / "inbox" / "sam"):
+            club.publish_journal([], [])
+            club._write_json(self.club_dir / "journals" / "alex.json", {})
+            for folder in (self.club_dir, self.club_dir / "progress", self.club_dir / "journals", self.club_dir / "inbox", self.club_dir / "inbox" / "sam"):
                 self.assertEqual(folder.stat().st_mode & 0o777, 0o777, folder)
 
     def test_a_repeat_delivery_is_dropped(self):
