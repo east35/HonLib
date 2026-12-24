@@ -1,8 +1,8 @@
+# Example. Replace the paths and the serial: see docs/xteink-library-sync.md.
 [Unit]
-Description=Copy Jim's EPUB library to the XTEINK when File Transfer is available
+Description=Copy the EPUB library to an XTEINK when File Transfer is available
 
 [Service]
 Type=oneshot
-WorkingDirectory=/home/Admin/srv/apps/Lib/xteink-library-sync
-ExecStart=/usr/bin/python3 /home/Admin/srv/apps/Lib/xteink-library-sync/sync.py --library /home/Admin/srv/library/books/j/library --device http://crosspoint.local --serial X4CB02EN26091906501 --state /home/Admin/srv/apps/Lib/xteink-library-sync/state.json
+ExecStart=/usr/bin/python3 %h/HonLib/scripts/xteink_library_sync.py --library %h/HonLib/data/books --device http://crosspoint.local --serial YOUR_DEVICE_SERIAL --state %h/.local/state/xteink-library-sync.json
 TimeoutStartSec=30min

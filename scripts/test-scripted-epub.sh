@@ -23,6 +23,7 @@ docker build -t honlib-csp-test "$ROOT" >/dev/null
 docker run -d --name "$CONTAINER" \
   -p "${BIND_HOST}:${PORT}:8765" \
   -e EBOOK_LIB_CONTAINER=1 \
+  -e EBOOK_LIB_NO_PASSWORD=1 \
   -e EBOOK_LIB_CONFIG_DIR=/data/config \
   -e EBOOK_LIB_FOLDER=/data/books \
   -e EBOOK_LIB_STAGING=/data/staging \

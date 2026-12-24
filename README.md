@@ -110,13 +110,14 @@ reader behavior consistent.
 ## Quick start
 
 ```sh
-git clone --recurse-submodules <this-repo> HonLib
+git clone <this-repo> HonLib
 cd HonLib
+git submodule update --init static/vendor/foliate-js
 docker compose up -d --build
 ```
 
 Open **http://localhost:8781** (or `http://<host-ip>:8781` from another device
-on your network).
+on your network). The first time, it asks you to choose a password.
 
 By default the app stores everything next to the compose file:
 
@@ -251,24 +252,33 @@ common ones:
 | `EBOOK_LIB_BOOKS_DIR`     | `./data/books`   | Host folder holding your epubs                   |
 | `EBOOK_LIB_STAGING_DIR`   | `./data/staging` | Where downloads land before import               |
 | `EBOOK_LIB_JOURNAL_DIR`   | `./data/journal` | Where highlights, notes and journals are stored  |
-| `EBOOK_LIB_PASSWORD`      | _(empty)_        | Set to enable login. Empty = no auth (LAN only)  |
+| `EBOOK_LIB_PASSWORD`      | _(empty)_        | Use this password instead of the one chosen on first open |
 | `EBOOK_LIB_USERNAME`      | _(empty)_        | Optional username for login                      |
+| `EBOOK_LIB_NO_PASSWORD`   | _(empty)_        | Set to `1` to run a new copy without a password (trusted network only) |
 | `EBOOK_LIB_COOKIE_SECURE` | _(empty)_        | Set to `1` only when served entirely over HTTPS  |
 | `EBOOK_LIB_CROSSPOINT_SYNC_USERNAME` | _(empty)_ | XTEINK sync username; enable with a separate sync password |
 | `EBOOK_LIB_CROSSPOINT_SYNC_PASSWORD` | _(empty)_ | XTEINK sync password; never reuse your HonLib login password |
 | `EBOOK_LIB_CLUB_DIR`      | _(empty)_        | Shared book club folder (container path); see below |
-| `EBOOK_LIB_MEMBER`        | _(empty)_        | This instance's book club name, e.g. `jim`       |
+| `EBOOK_LIB_MEMBER`        | _(empty)_        | This instance's book club name, e.g. `alex`      |
 
 The host port is set in `docker-compose.yml` (`8781:8765`) — change the left
 number if `8781` is taken.
 
 ### Security note
 
-There is **no login until you set `EBOOK_LIB_PASSWORD`**. That's convenient on
-a trusted home network but means anyone who can reach the port can use the app.
-Set a password before exposing it beyond your LAN, and only set
-`EBOOK_LIB_COOKIE_SECURE=1` when every entry point is HTTPS (e.g. behind a
-reverse proxy with TLS).
+A new copy asks for a password before anything else works. Open it yourself
+right after installing: whoever opens it first chooses the password. **Sign
+out** and **Change password** are in the menu. After five wrong passwords in a
+row, further tries from the same address have to wait, up to five minutes.
+
+Changing the password or user name signs every device out. If you forget the
+password, set `EBOOK_LIB_PASSWORD` in `.env` and run `docker compose up -d`.
+
+A copy installed before this existed keeps working as it was, so if it had no
+password it still has none. Set `EBOOK_LIB_PASSWORD` before exposing it beyond
+your home network. Only set `EBOOK_LIB_COOKIE_SECURE=1` when every entry point
+is HTTPS (e.g. behind a reverse proxy with TLS). Behind a reverse proxy all
+visitors share one address, so they also share the wait after wrong passwords.
 
 ### XTEINK CrossPoint progress test
 
@@ -323,7 +333,7 @@ volumes:
   - /srv/honlib-club:/data/club
 environment:
   EBOOK_LIB_CLUB_DIR: /data/club
-  EBOOK_LIB_MEMBER: jim        # the other instance uses its own name
+  EBOOK_LIB_MEMBER: alex       # the other instance uses its own name
 ```
 
 That folder holds only small JSON files and books in transit to the other library. Keep
@@ -346,9 +356,10 @@ git submodule update --init static/vendor/foliate-js
 
 ### Acquisition plugin (`acquisition/irc/`)
 
-If a Python package exists at `acquisition/irc/` exposing a `client` object,
-HonLib exposes "Add books" UI and the `/api/irc/*` endpoints. Without it those
-endpoints return 503 and the UI is hidden. The contract:
+Not part of the standard install. If a Python package exists at
+`acquisition/irc/` exposing a `client` object **and** `EBOOK_LIB_IRC=1` is set,
+HonLib exposes the search UI and the `/api/irc/*` endpoints. Otherwise it is
+never started, those endpoints return 503 and the UI is hidden. The contract:
 
 ```python
 # acquisition/irc/__init__.py
@@ -364,9 +375,13 @@ client = _Client()
 The official plugin is maintained separately and pinned here as a submodule:
 
 ```sh
-git submodule update --init acquisition/irc
+git submodule update --init --checkout acquisition/irc
+echo "EBOOK_LIB_IRC=1" >> .env
 docker compose up -d --build
 ```
+
+Once turned on, it connects to its chat server at every start. Copies that had
+the plugin before this setting existed need to set it once.
 
 The plugin currently has no additional Python dependencies.
 

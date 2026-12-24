@@ -36,6 +36,7 @@ if [ -n "${HONLIB_TEST_SERIES:-}" ]; then
 fi
 
 PYTHONPATH="$ROOT" \
+EBOOK_LIB_NO_PASSWORD="${HONLIB_TEST_NO_PASSWORD-1}" \
 EBOOK_LIB_CONFIG_DIR="$TMP/config" \
 EBOOK_LIB_FOLDER="$TMP/books" \
 EBOOK_LIB_STAGING="$TMP/staging" \
@@ -47,7 +48,7 @@ app.app.run(host='127.0.0.1', port=${PORT}, use_reloader=False)
 SERVER_PID=$!
 
 for _ in {1..30}; do
-  if curl --fail --silent "${BASE_URL}/api/features" >/dev/null; then
+  if curl --fail --silent "${BASE_URL}/login" >/dev/null; then
     for test in "$@"; do
       # Each browser file expects to start with no saved reading position.
       rm "$TMP/config/progress.json" 2>/dev/null || true

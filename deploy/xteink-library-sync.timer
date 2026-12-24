@@ -1,5 +1,5 @@
 [Unit]
-Description=Check for Jim's XTEINK and copy new EPUBs
+Description=Check for the XTEINK and copy new EPUBs
 
 [Timer]
 OnStartupSec=1min
