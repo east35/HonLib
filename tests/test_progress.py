@@ -52,6 +52,68 @@ class ReadingProgressTests(unittest.TestCase):
             "2026-07-22T12:00:00Z", "2026-07-22T12:00:00.123456Z"
         ))
 
+    # ---- a file that can't be read ----
+
+    def files(self, pattern):
+        return sorted(Path(self.temp.name).glob(pattern))
+
+    def test_a_damaged_file_goes_back_to_the_version_before_it(self):
+        progress.update_book_progress("one", cfi="a", percent=0.4)
+        progress.update_bookmark("one", cfi="b", add=True, percent=0.2)
+        progress.update_book_progress("two", cfi="c", percent=0.1)
+        progress.PROGRESS_PATH.write_text('{"books": {"one": {"cfi"', encoding="utf-8")
+
+        saved = progress.update_book_progress("three", cfi="d", percent=0.3)
+
+        self.assertFalse(saved["stale"])
+        data = progress.load_progress()
+        self.assertEqual(set(data["books"]), {"one", "three"})
+        self.assertEqual(len(data["bookmarks"]["one"]), 1)
+        self.assertEqual(self.files("progress-damaged-*.json")[0].read_text(encoding="utf-8"),
+                         '{"books": {"one": {"cfi"')
+        self.assertTrue(progress.recovery_notice()["restored_from"])
+
+    def test_a_damaged_previous_version_falls_back_to_the_daily_copy(self):
+        progress.update_book_progress("one", cfi="a", percent=0.4)
+        progress.update_book_progress("one", cfi="b", percent=0.5)
+        for name in ("progress.json", "progress-previous.json"):
+            (Path(self.temp.name) / name).write_text("", encoding="utf-8")
+        self.assertEqual(progress.load_progress()["books"]["one"]["cfi"], "a")
+
+    def test_a_damaged_file_without_a_copy_is_kept_and_reported(self):
+        for text in ("", "null", "[]", '{"books": []}'):
+            progress.PROGRESS_PATH.write_text(text, encoding="utf-8")
+            self.assertEqual(progress.load_progress(), {"books": {}, "bookmarks": {}})
+        self.assertEqual(len(self.files("progress-damaged-*.json")), 4)
+        self.assertIsNone(progress.recovery_notice()["restored_from"])
+
+    def test_a_file_out_of_reach_is_never_written_over(self):
+        progress.update_book_progress("one", cfi="a", percent=0.4)
+        before = progress.PROGRESS_PATH.read_bytes()
+        with patch.object(progress, "_parse", side_effect=PermissionError("no")):
+            with self.assertRaises(progress.ProgressUnavailable):
+                progress.load_progress()
+            with self.assertRaises(progress.ProgressUnavailable):
+                progress.update_book_progress("one", cfi="z", percent=0.0)
+        self.assertEqual(progress.PROGRESS_PATH.read_bytes(), before)
+
+    def test_only_recent_daily_copies_are_kept(self):
+        folder = progress._backup_dir()
+        folder.mkdir()
+        for day in range(1, 29):
+            (folder / f"2020-01-{day:02d}.json").write_text("{}", encoding="utf-8")
+        progress.update_book_progress("one", cfi="a", percent=0.4)
+        progress.update_book_progress("one", cfi="b", percent=0.5)
+        self.assertEqual(len(list(folder.glob("*.json"))), progress.DAILY_BACKUPS)
+
+    # ---- a device that doesn't know the current place ----
+
+    def test_a_first_place_does_not_replace_one_it_never_saw(self):
+        self.assertFalse(progress.update_book_progress("one", cfi="a", percent=0.4, first=True)["stale"])
+        again = progress.update_book_progress("one", cfi="z", percent=0.0, first=True)
+        self.assertTrue(again["stale"])
+        self.assertEqual(again["entry"]["cfi"], "a")
+
 
 if __name__ == "__main__":
     unittest.main()

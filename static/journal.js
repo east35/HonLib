@@ -401,10 +401,10 @@ function cardHeadHtml(p, state) {
   const place = [s.title, s.chapter].filter(Boolean).join(", ");
   const where = `${place}${place ? " - " : ""}${Math.round(percentOf(p) * 100)}%`;
   const stateInfo = store.LINK_STATES[state];
-  const open = view.menu === p.id;
+  const open = view.menu === p.id, refused = store.refusedReason("passages", p.id);
   const item = (name, label, disabled = false) => `<button type="button" role="menuitem" class="passage-menu-item" data-act="${name}"${disabled ? " disabled" : ""}>${label}</button>`;
   return `<div class="passage-where">${esc(where)}</div>
-    <div class="passage-meta"><span class="passage-style">${esc(store.styleLabel(p.style))}</span>${stateInfo ? `<span class="passage-state" title="${esc(stateInfo.hint)}">${STATE_ICONS[state]}${esc(stateInfo.label)}</span>` : ""}</div>
+    <div class="passage-meta"><span class="passage-style">${esc(store.styleLabel(p.style))}</span>${stateInfo ? `<span class="passage-state" title="${esc(stateInfo.hint)}">${STATE_ICONS[state]}${esc(stateInfo.label)}</span>` : ""}${refused ? `<span class="passage-state" title="${esc(refused)}">Kept on this device only</span>` : ""}</div>
     <button type="button" class="passage-menu-btn" data-act="menu" aria-haspopup="menu" aria-expanded="${open}" aria-label="Passage options" title="Passage options">${ICONS.more}</button>
     <div class="passage-menu${open ? "" : " hidden"}" role="menu">${item("copy", COPY_LABEL)}${item("visit", "View in book", state === "book-missing")}${
       view.id === UNFILED ? item("file", "Add to journal")

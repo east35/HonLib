@@ -50,6 +50,7 @@ export function styleLabel(style) {
 }
 
 const OUTBOX_KEY = "ebook-library.journalOutbox";
+const REFUSED_KEY = "ebook-library.journalRefused";
 const DEVICE_KEY = "ebook-library.device";
 const KINDS = ["journals", "passages"];
 const POLL_MS = 4000;
@@ -57,7 +58,11 @@ const POLL_MS = 4000;
 const docs = { journals: new Map(), passages: new Map() };
 // kind/id -> the latest unsent version of that document.
 const outbox = new Map();
+// kind/id -> { doc, reason }: what the server would not take. Kept here, shown
+// as kept here, and offered again after an edit or a reload.
+const refused = new Map();
 const listeners = new Set();
+let failed = false;
 let cursor = null;
 let loaded = false;
 let syncing = null;
@@ -93,8 +98,8 @@ const transport = {
     return res.json();
   },
   // Resolves to { doc } when the server took a position on the write: `doc` is
-  // the version it now holds. Resolves to { rejected: true } when it will never
-  // accept it. Throws when it could not be reached, so the write is kept.
+  // the version it now holds. Resolves to { rejected: true, reason } when it
+  // will never accept it as it stands. Throws when it could not be reached, so the write is kept.
   async push(kind, doc) {
     const res = await fetch(`/api/journal/${kind}/${encodeURIComponent(doc.id)}`, {
       method: "POST",
@@ -102,7 +107,10 @@ const transport = {
       body: JSON.stringify(doc),
     });
     if (res.status === 401) { window.location.href = "/login"; return new Promise(() => {}); }
-    if (res.status === 400 || res.status === 413) return { rejected: true };
+    if (res.status === 400 || res.status === 413) {
+      const data = await res.json().catch(() => null);
+      return { rejected: true, reason: (data && data.error) || "it is too large" };
+    }
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json().catch(() => null);
     return { doc: data && data.doc };
@@ -155,6 +163,69 @@ function loadOutbox() {
 function saveOutbox() {
   try { localStorage.setItem(OUTBOX_KEY, JSON.stringify([...outbox])); } catch {}
 }
+function loadRefused() {
+  try {
+    for (const [key, { doc }] of JSON.parse(localStorage.getItem(REFUSED_KEY) || "[]")) {
+      const kind = key.split("/")[0];
+      if (!KINDS.includes(kind) || typeof doc?.id !== "string") continue;
+      // The server may have been updated since. An edit made later is ahead.
+      if (!outbox.has(key)) outbox.set(key, doc);
+      adopt(kind, doc);
+    }
+    saveOutbox();
+  } catch {}
+}
+function saveRefused() {
+  try { localStorage.setItem(REFUSED_KEY, JSON.stringify([...refused])); } catch {}
+}
+
+// ---- the last known copy --------------------------------------------------
+// What the server last gave us, for opening the app with no server in reach.
+// IndexedDB because it has the room and, unlike the Cache API, works on a plain
+// http address. Only ever a starting point: the first answer from the server
+// replaces it.
+function snapshotDb() {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open("honlib-journal", 1);
+    open.onupgradeneeded = () => open.result.createObjectStore("snapshot");
+    open.onsuccess = () => resolve(open.result);
+    open.onerror = () => reject(open.error);
+  });
+}
+async function saveSnapshot() {
+  try {
+    const db = await snapshotDb();
+    const body = Object.fromEntries(KINDS.map((kind) => [kind, [...docs[kind].values()]]));
+    const tx = db.transaction("snapshot", "readwrite");
+    tx.objectStore("snapshot").put(body, "docs");
+    tx.oncomplete = tx.onerror = tx.onabort = () => db.close();
+  } catch {}
+}
+async function loadSnapshot() {
+  try {
+    const db = await snapshotDb();
+    const body = await new Promise((resolve, reject) => {
+      const get = db.transaction("snapshot").objectStore("snapshot").get("docs");
+      get.onsuccess = () => resolve(get.result);
+      get.onerror = () => reject(get.error);
+    });
+    db.close();
+    if (loaded || !body) return;
+    for (const kind of KINDS) for (const doc of body[kind] || []) adopt(kind, doc);
+    notify();
+  } catch {}
+}
+// A full answer is everything the server has. Drop what only the last known
+// copy still held, but never something waiting to be sent.
+function forgetMissing(data) {
+  for (const kind of KINDS) {
+    const present = new Set((data[kind] || []).map((doc) => doc.id));
+    for (const id of [...docs[kind].keys()]) {
+      const key = `${kind}/${id}`;
+      if (!present.has(id) && !outbox.has(key) && !refused.has(key)) docs[kind].delete(id);
+    }
+  }
+}
 
 async function flushOutbox() {
   let changed = false;
@@ -165,7 +236,13 @@ async function flushOutbox() {
     catch { break; } // unreachable: keep everything, try again on the next sync
     // Only clear the entry if it wasn't replaced by a newer edit while this
     // one was in flight.
-    if (outbox.get(key) === doc) { outbox.delete(key); saveOutbox(); }
+    const latest = outbox.get(key) === doc;
+    if (result.rejected) {
+      // Recorded as refused before it leaves the outbox, so it is always in one
+      // of the two.
+      if (latest) { refused.set(key, { doc, reason: result.reason }); saveRefused(); changed = true; }
+    } else if (refused.delete(key)) { saveRefused(); changed = true; }
+    if (latest) { outbox.delete(key); saveOutbox(); }
     if (result.doc && adopt(kind, result.doc)) changed = true;
   }
   return changed;
@@ -180,10 +257,15 @@ export function sync() {
     try {
       changed = await flushOutbox();
       const data = await transport.pull(cursor);
+      if (data.full) { forgetMissing(data); changed = true; }
       for (const kind of KINDS) for (const doc of data[kind] || []) if (adopt(kind, doc)) changed = true;
       if (data.cursor) cursor = data.cursor;
       if (!loaded) { loaded = true; changed = true; }
-    } catch {}
+      if (failed) { failed = false; changed = true; }
+      if (changed) saveSnapshot();
+    } catch {
+      if (!failed) { failed = true; changed = true; }
+    }
     finally { syncing = null; }
     if (changed) notify();
     return changed;
@@ -196,14 +278,27 @@ export function initStore() {
   if (initialized) return sync();
   initialized = true;
   loadOutbox();
+  loadRefused();
+  loadSnapshot();
   device();
   // Anything still waiting from an offline spell goes as soon as there is a
   // network again, without waiting for the next edit.
   window.addEventListener("online", () => sync());
+  // A browser on the same network as a server that went away is never offline.
+  setInterval(() => { if (failed && !pollTimer && !document.hidden) sync(); }, 15000);
   return sync();
 }
 export function isLoaded() { return loaded; }
 export function pendingCount() { return outbox.size; }
+// How this device stands with the server: whether the last attempt to reach it
+// failed, how many changes are waiting, and how many it wouldn't take.
+export function syncState() { return { failed, waiting: outbox.size, refused: refused.size }; }
+export function refusedReason(kind, id) { return refused.get(`${kind}/${id}`)?.reason || ""; }
+export function retry() {
+  for (const [key, { doc }] of refused) if (!outbox.has(key)) outbox.set(key, doc);
+  saveOutbox();
+  return sync();
+}
 
 // A view that shows journals keeps them fresh while it is open, so a passage
 // captured on another device appears within moments. Counted, so two open
