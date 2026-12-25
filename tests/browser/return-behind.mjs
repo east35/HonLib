@@ -48,6 +48,13 @@ const WAYS = {
     link.down = false;
     await wake(page);
   },
+  "turns a page in the app without a connection": async ({ page, link }) => {
+    link.queue = true;
+    await turnPage(page);
+    await page.waitForTimeout(300);
+    link.queue = false;
+    await wake(page);
+  },
 };
 
 for (const [name, engine] of engines({ chromium, webkit })) {
@@ -59,8 +66,14 @@ for (const [name, engine] of engines({ chromium, webkit })) {
     for (const [way, act] of Object.entries(WAYS)) {
       await post("/api/progress/reset", { book_id: id });
       const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 900, height: 900 } });
-      const link = { down: false };
-      await context.route((url) => url.pathname.startsWith("/api/"), (route) =>
+      const link = { down: false, queue: false };
+      // What the app does without a connection: it keeps the place, and stamps it.
+      await context.route((url) => url.pathname === "/api/progress", (route) => {
+        if (!link.queue || route.request().method() !== "POST") return route.fallback();
+        const { cfi, percent } = JSON.parse(route.request().postData());
+        return route.fulfill({ json: { ok: true, queued: true, synced: false, entry: { cfi, percent, last_opened: new Date(Date.now() + 60000).toISOString().replace("Z", "000001Z") } } });
+      });
+      await context.route((url) => url.pathname.startsWith("/api/") && !(link.queue && url.pathname === "/api/progress"), (route) =>
         link.down && !route.request().url().endsWith("/file") ? route.abort() : route.fallback());
       const page = await context.newPage();
       await openBook(page, BOOK);

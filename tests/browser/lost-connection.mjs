@@ -66,13 +66,31 @@ async function runEngine(name, engine) {
     await page.locator(`#inprogress .series-card[title="${BOOK}"]`).click();
     await page.waitForFunction(() => { try { return document.querySelector("foliate-view").renderer.pages > 0; } catch { return false; } });
     await page.waitForTimeout(800);
-    const newer = (await post("/api/progress", { book_id: id, cfi: before.cfi, percent: 0.9 })).entry;
     await turnPage(page);
+    await page.locator("#reader-unsaved").waitFor({ state: "visible" });
+    await page.waitForTimeout(300);
+    const newer = (await post("/api/progress", { book_id: id, cfi: before.cfi, percent: 0.9 })).entry;
     down = false;
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await page.locator("#reader-unsaved").waitFor({ state: "hidden" });
     assert.ok((await saved(id)).last_opened >= newer.last_opened);
     assert.equal((await saved(id)).cfi, before.cfi, `${name}: an old place replaced a newer one`);
+
+    // Read after the other device, but further back: the place further on stays.
+    // One that waited and was further on than a later place can be gone back to.
+    down = true;
+    await turnPage(page);
+    await page.locator("#reader-unsaved").waitFor({ state: "visible" });
+    const waited = await page.evaluate(() => Object.values(JSON.parse(localStorage.getItem("ebook-library.pendingPlaces")))[0].percent);
+    await page.waitForTimeout(300);
+    await post("/api/progress", { book_id: id, cfi: "epubcfi(/6/2!/4/4[one-p0],/1:0,/1:1)", percent: 0.001 });
+    down = false;
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await page.locator("#reader-unsaved").waitFor({ state: "hidden" });
+    await page.locator("#replaced-bar").waitFor({ state: "visible" });
+    assert.equal((await saved(id)).replaced?.percent, waited, `${name}: the place further on wasn't kept`);
+    await page.locator("#replaced-back").click();
+    await until(async () => Math.abs((await saved(id)).percent - waited) < 0.02, "going back to the place further on");
 
     // Journals: the last known ones stay, and a refused change isn't dropped.
     await page.keyboard.press("Escape");

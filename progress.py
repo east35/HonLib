@@ -2,7 +2,7 @@ import json
 import os
 import shutil
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 _config_dir = os.environ.get("EBOOK_LIB_CONFIG_DIR")
@@ -229,38 +229,85 @@ def get_book_progress(book_id):
     return data["books"].get(_current_id(data, book_id)) or {}
 
 
-def update_book_progress(book_id, *, cfi=None, percent=None, base=None, first=False, jumped_by=None):
+def _fraction(percent):
+    try:
+        return max(0.0, min(1.0, float(percent)))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _read_time(age):
+    """When a place that waited on a device was read, from how many seconds ago
+    that was. The device counts them, so a wrong clock on it doesn't matter.
+    None when it can't tell."""
+    try:
+        age = float(age)
+        if age >= 0:
+            return (datetime.now(timezone.utc) - timedelta(seconds=age)).isoformat(
+                timespec="microseconds").replace("+00:00", "Z")
+    except (TypeError, ValueError, OverflowError):
+        pass
+    return None
+
+
+def _keep_replaced(entry, place, by, at):
+    """Keep `place` for the reader to go back to, if `entry` is further back."""
+    was_at = place.get("percent") or 0
+    if (entry.get("percent") or 0) < was_at and was_at > (entry.get("replaced") or {}).get("percent", 0):
+        entry["replaced"] = {"cfi": place.get("cfi"), "percent": was_at, "by": by, "at": at}
+        return True
+    return False
+
+
+def update_book_progress(book_id, *, cfi=None, percent=None, base=None, first=False, jumped_by=None, age=None):
     """Save a place. `jumped_by` names a device that sends places without
     knowing the current one: if it moves the book backwards, the place it
-    replaces is kept as `replaced`, for the reader to go back to."""
+    replaces is kept as `replaced`, for the reader to go back to.
+
+    `age` marks a place that waited on a device until it could be sent: how many
+    seconds ago it was read. When another device saved a place meanwhile, this one
+    only wins if it was read later and is at least as far on: picking up a device
+    that was left behind must not pull the book back. A place that loses though
+    it was further on is kept as `replaced`."""
     with _lock:
         data = load_progress()
         book_id = _current_id(data, book_id)
         current = data["books"].get(book_id)
+        read_at = _read_time(age) if age is not None else None
         # Staleness guard: `base` is the `last_opened` token the caller loaded its
         # position from. If we already hold a newer one, another device advanced
         # after this session synced — reject the write so a stale tab can't clobber
         # newer progress. Equal timestamps (same-second concurrent) are allowed.
-        if base and current and current.get("last_opened") and _is_older(base, current["last_opened"]):
-            return {"stale": True, "entry": current}
+        stale = bool(base and current and current.get("last_opened") and _is_older(base, current["last_opened"]))
         # `first` says the caller believes the book has no place yet. If it has
         # one, the caller never saw it and must not replace it.
-        if first and not base and current:
+        stale = stale or bool(first and not base and current)
+        if stale and cfi is not None and current.get("cfi") == str(cfi):
+            # The place is here already: the save arrived before, and only its
+            # answer was lost.
+            return {"stale": False, "entry": current}
+        waited = stale and age is not None
+        wins = (waited and read_at and _is_older(current.get("read_at") or current.get("last_opened") or "", read_at)
+                and _fraction(percent) >= (current.get("percent") or 0))
+        if stale and not wins:
+            if waited and _keep_replaced(current, {"cfi": cfi, "percent": _fraction(percent)}, "other device", _now_iso()):
+                save_progress(data)
             return {"stale": True, "entry": current}
         entry = data["books"].setdefault(book_id, {})
         earlier = dict(entry)
         if cfi is not None:
             entry["cfi"] = str(cfi)
         if percent is not None:
-            try:
-                entry["percent"] = max(0.0, min(1.0, float(percent)))
-            except (TypeError, ValueError):
-                entry["percent"] = 0.0
+            entry["percent"] = _fraction(percent)
         entry["last_opened"] = _now_iso()
-        now_at, was_at = entry.get("percent") or 0, earlier.get("percent") or 0
-        if jumped_by and now_at < was_at and was_at > (entry.get("replaced") or {}).get("percent", 0):
-            entry["replaced"] = {"cfi": earlier.get("cfi"), "percent": was_at,
-                                 "by": jumped_by, "at": entry["last_opened"]}
+        # `last_opened` is when a place arrived, and what devices compare. When it
+        # was read earlier than that, the next one that waited needs to know.
+        entry.pop("read_at", None)
+        if read_at:
+            entry["read_at"] = read_at
+        now_at = entry.get("percent") or 0
+        if jumped_by or waited:
+            _keep_replaced(entry, earlier, jumped_by or "offline reading", entry["last_opened"])
         # Read past it again: nothing left to go back to.
         if entry.get("replaced") and now_at >= entry["replaced"].get("percent", 0):
             del entry["replaced"]

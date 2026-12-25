@@ -24,6 +24,7 @@ import covers
 import journal
 import library
 import progress
+import shared
 import shelving
 import crosspoint_sync
 from shelving import folder_key as _folder_key, library_dir_for as _library_dir_for, safe_name as _safe_name
@@ -61,6 +62,12 @@ CONFIG_DIR = Path(os.environ.get("EBOOK_LIB_CONFIG_DIR") or Path.home() / ".eboo
 LIBRARY_FOLDER = os.environ.get("EBOOK_LIB_FOLDER") or str(Path.home() / "Books" / "ebooks-dl")
 STAGING_FOLDER = os.environ.get("EBOOK_LIB_STAGING") or str(Path.home() / "Books" / "staging")
 CONTAINER_MODE = os.environ.get("EBOOK_LIB_CONTAINER") == "1"
+# A copy for trying things out. It says so on every answer, the sign-in page
+# included, so that an app can tell before it sends anything. The test app talks
+# only to a test copy and the ordinary app never to one, which keeps places read
+# during a test out of a real library.
+TEST_COPY = os.environ.get("EBOOK_LIB_TEST_COPY") == "1"
+TEST_HEADER = "X-HonLib-Test"
 GOOGLE_BOOKS_API_KEY = os.environ.get("GOOGLE_BOOKS_API_KEY") or os.environ.get("EBOOK_LIB_GOOGLE_BOOKS_API_KEY") or ""
 GOOGLE_CSE_API_KEY = os.environ.get("GOOGLE_CSE_API_KEY") or os.environ.get("EBOOK_LIB_GOOGLE_CSE_API_KEY") or ""
 GOOGLE_CSE_CX = os.environ.get("GOOGLE_CSE_CX") or os.environ.get("EBOOK_LIB_GOOGLE_CSE_CX") or ""
@@ -141,15 +148,17 @@ def _security_headers(response):
         "Permissions-Policy",
         "camera=(), geolocation=(), microphone=()",
     )
+    if TEST_COPY:
+        response.headers[TEST_HEADER] = "1"
     return response
 
 
-ACCESS_HTML = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>HonLib — sign in</title><style>:root{--bg:#fff;--fg:#000}@media(prefers-color-scheme:dark){:root{--bg:#000;--fg:#fff}}*{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}.wrap{min-height:100%;display:flex;align-items:center;justify-content:center;padding:24px}form{width:100%;max-width:320px;border:2px solid var(--fg);padding:24px;display:flex;flex-direction:column;gap:14px}h1{margin:0;font-size:22px}input{background:var(--bg);color:var(--fg);border:2px solid var(--fg);padding:12px 14px;font-size:16px}button{background:var(--fg);color:var(--bg);border:2px solid var(--fg);padding:12px 14px;font-size:15px;font-weight:700;cursor:pointer}.err{font-size:13px;font-weight:700}p{margin:0}a{color:inherit}</style></head><body><div class="wrap"><form method="post" action="{{ action }}"><h1>HonLib</h1><p>{{ message }}</p>{% if show_user %}<input name="username" type="text" placeholder="Username" autocomplete="username" autofocus>{% endif %}{% if ask_current %}<input name="{{ 'current' if ask_new else 'password' }}" type="password" placeholder="{{ 'Current password' if ask_new else 'Password' }}" aria-label="{{ 'Current password' if ask_new else 'Password' }}" autocomplete="current-password" required {% if not show_user %}autofocus{% endif %}>{% endif %}{% if ask_new %}<input name="new" type="password" placeholder="New password" aria-label="New password" autocomplete="new-password" minlength="{{ min_length }}" required {% if not ask_current %}autofocus{% endif %}><input name="again" type="password" placeholder="New password again" aria-label="New password again" autocomplete="new-password" required>{% endif %}{% if error %}<div class="err" role="alert">{{ error }}</div>{% endif %}<button type="submit">{{ button }}</button>{% if ask_current and ask_new %}<a href="/">Back to library</a>{% endif %}</form></div>{% if signed_out %}<script src="/signed-out.js"></script>{% endif %}</body></html>"""
+ACCESS_HTML = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{{ name }} — sign in</title><style>:root{--bg:#fff;--fg:#000}@media(prefers-color-scheme:dark){:root{--bg:#000;--fg:#fff}}*{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}.wrap{min-height:100%;display:flex;align-items:center;justify-content:center;padding:24px}form{width:100%;max-width:320px;border:2px solid var(--fg);padding:24px;display:flex;flex-direction:column;gap:14px}h1{margin:0;font-size:22px}input{background:var(--bg);color:var(--fg);border:2px solid var(--fg);padding:12px 14px;font-size:16px}button{background:var(--fg);color:var(--bg);border:2px solid var(--fg);padding:12px 14px;font-size:15px;font-weight:700;cursor:pointer}.err{font-size:13px;font-weight:700}p{margin:0}a{color:inherit}</style></head><body><div class="wrap"><form method="post" action="{{ action }}"><h1>{{ name }}</h1><p>{{ message }}</p>{% if show_user %}<input name="username" type="text" placeholder="Username" autocomplete="username" autofocus>{% endif %}{% if ask_current %}<input name="{{ 'current' if ask_new else 'password' }}" type="password" placeholder="{{ 'Current password' if ask_new else 'Password' }}" aria-label="{{ 'Current password' if ask_new else 'Password' }}" autocomplete="current-password" required {% if not show_user %}autofocus{% endif %}>{% endif %}{% if ask_new %}<input name="new" type="password" placeholder="New password" aria-label="New password" autocomplete="new-password" minlength="{{ min_length }}" required {% if not ask_current %}autofocus{% endif %}><input name="again" type="password" placeholder="New password again" aria-label="New password again" autocomplete="new-password" required>{% endif %}{% if error %}<div class="err" role="alert">{{ error }}</div>{% endif %}<button type="submit">{{ button }}</button>{% if ask_current and ask_new %}<a href="/">Back to library</a>{% endif %}</form></div>{% if signed_out %}<script src="/signed-out.js"></script>{% endif %}</body></html>"""
 
 
 def _access_page(action, message, button, *, error="", status=200, wait=0, **fields):
     response = app.make_response(render_template_string(
-        ACCESS_HTML, action=action, message=message, button=button, error=error,
+        ACCESS_HTML, name="HonLib Test" if TEST_COPY else "HonLib", action=action, message=message, button=button, error=error,
         min_length=access_control.MIN_PASSWORD, signed_out=action == "/login", **fields))
     response.status_code = 429 if wait else status
     if wait:
@@ -407,6 +416,7 @@ def _folders():
     return {
         "books": current_library_folder(), "staging": current_staging_folder(), "settings": CONFIG_DIR,
         "journal": journal.JOURNAL_DIR, "book club": club.CLUB_DIR if club.enabled() else None,
+        "shared books": shared.own_folder() if shared.enabled() else None,
     }
 
 
@@ -461,7 +471,7 @@ def _add_places(books):
         place = places.get(book["id"], {})
         book["percent"] = float(place.get("percent") or 0)
         book["last_opened"] = place.get("last_opened")
-    return books
+    return _add_private(books)
 
 
 def _book_path_by_id(book_id):
@@ -909,7 +919,7 @@ def post_progress():
         return jsonify({"ok": False, "error": "book_id required"}), 400
     result = progress.update_book_progress(
         book_id, cfi=data.get("cfi"), percent=data.get("percent"), base=data.get("base"),
-        first=data.get("first") is True,
+        first=data.get("first") is True, age=data.get("age"),
     )
     if result.get("stale"):
         return jsonify({"ok": False, "stale": True, "book_id": book_id, "entry": result["entry"]}), 409
@@ -1066,10 +1076,12 @@ def cancel_job(jid):
 def features():
     # Books and staging say so when something is done with them, and a books
     # folder may be read-only on purpose. In these, a save fails unseen.
-    shared = club.shared_folders() if club.enabled() else []
-    cant_write = [name for name, paths in (("settings", [CONFIG_DIR]), ("journal", [journal.JOURNAL_DIR]), ("book club", shared))
+    club_folders = club.shared_folders() if club.enabled() else []
+    shared_folders = [shared.own_folder()] if shared.enabled() else []
+    cant_write = [name for name, paths in (("settings", [CONFIG_DIR]), ("journal", [journal.JOURNAL_DIR]), ("book club", club_folders),
+                                            ("shared books", shared_folders))
                   if not all(_can_write(path) for path in paths)]
-    return jsonify({"irc": HAS_IRC, "signed_in": access.enabled, "can_change_password": access.can_change,
+    return jsonify({"irc": HAS_IRC, "shared": shared.enabled(), "signed_in": access.enabled, "can_change_password": access.can_change,
                     "cant_write": [_cant_write(name) for name in cant_write]})
 
 
@@ -1222,42 +1234,50 @@ def import_staged_book(staging_id):
         if data.get("cover_url"):
             library.replace_book_cover(src, covers.fetch(data.get("cover_url"))[0])
         if book_club:
-            conflict = _club_conflict(src)
-            if conflict:
-                return conflict
-            # Last edit to the file: from here on both copies stay identical.
-            library.write_club_id(src, library.read_club_id(src) or club.new_club_id())
+            # Last edit to the file: from here on its pages stay as they are.
+            library.write_club_id(src, library.read_club_id(src) or _club_reading(src) or club.new_club_id())
+        if data.get("private") is True and shared.enabled():
+            # Before it is on the shelves, so the others never get to see it.
+            key = library.book_key_for(library.read_book_metadata(src))
+            shared.change_settings(_shared_settings_path(), lambda s: shared.set_private(s, {"key": key}, only_book=True))
         dest = _library_destination_for(src)
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(src), str(dest))
-        shared_with = club.share_book(dest) if book_club else []
         books = _add_places(library.refresh_library(current_library_folder()))
-        _club_publish(books)  # also keeps the partner's duplicate check current
+        _club_publish(books)  # which also offers it to the others
+        _shared_publish(books)
         return jsonify({
             "ok": True,
             "path": dest.relative_to(Path(current_library_folder()).resolve()).as_posix(),
             "books": books,
             "groups": library.group_books(books),
-            "shared_with": [club.display_name(m) for m in shared_with],
+            "asked": [club.display_name(m) for m in club.partners()] if book_club else [],
         })
     except Exception as e:
         return jsonify({"ok": False, "error": _write_problem(e) or str(e)}), 500
 
 
+def _library_answer(books):
+    answer = {"folder": current_library_folder(), "books": books, "groups": library.group_books(books)}
+    if TEST_COPY:
+        answer["test"] = True
+    return jsonify(answer)
+
+
 @app.route("/api/library")
 def list_library():
-    if not _club_collect():
-        _club_publish()
+    _club_publish()
     books = _add_places(library.scan_library(current_library_folder(), use_cache=True))
-    return jsonify({"folder": current_library_folder(), "books": books, "groups": library.group_books(books)})
+    _shared_publish(books)
+    return _library_answer(books)
 
 
 @app.route("/api/library/refresh", methods=["POST"])
 def refresh_library():
-    _club_collect()
     books = _add_places(library.refresh_library(current_library_folder()))
     _club_publish(books)
-    return jsonify({"folder": current_library_folder(), "books": books, "groups": library.group_books(books)})
+    _shared_publish(books)
+    return _library_answer(books)
 
 
 @app.route("/api/book/<book_id>/delete", methods=["POST"])
@@ -1287,6 +1307,7 @@ def delete_book(book_id):
         app.logger.error("%s: %s", e, e.__cause__)
     books = _add_places(library.refresh_library(current_library_folder()))
     _club_publish(books)
+    _shared_publish(books)
     return jsonify({
         "ok": True,
         "deleted": {"id": book_id, "title": book.get("title") or path.stem},
@@ -1324,6 +1345,140 @@ def book_cover(book_id):
     return resp
 
 
+# ---- Shared ----------------------------------------------------------------
+
+def _shared_settings_path():
+    return CONFIG_DIR / "shared.json"
+
+
+def _add_private(books):
+    """Say which books the others can't see, where there are others."""
+    if shared.enabled():
+        try:
+            settings = shared.load_settings(_shared_settings_path())
+        except shared.SettingsUnreadable:
+            return books
+        for book in books:
+            book["private"], book["private_series"] = shared.private_by(book, settings)
+    return books
+
+
+def _shared_publish(books=None):
+    if not shared.enabled():
+        return
+    root = current_library_folder()
+    try:
+        shared.publish(books if books is not None else library.scan_library(root, use_cache=True),
+                       shared.load_settings(_shared_settings_path()),
+                       lambda book: library.resolve_book_path(root, book["path"]))
+    except (OSError, shared.SettingsUnreadable) as e:
+        app.logger.warning("shared: could not publish: %s", e)
+
+
+@app.errorhandler(shared.SettingsUnreadable)
+def shared_settings_unreadable(error):
+    app.logger.error("shared: %s: %s", error, error.__cause__)
+    return jsonify({"ok": False, "error": "What you keep private can't be read, so nothing about sharing was changed."}), 503
+
+
+def _shared_state():
+    on = shared.load_settings(_shared_settings_path())["on"]
+    # Whoever doesn't show their books doesn't see the others' either. What is
+    # on the shelves already, club books too, is left out.
+    books = [b for b in shared.everything() if _owned_copy(b) is None] if on else []
+    return {"ok": True, "on": on, "books": [{
+        "id": b["sha256"], "title": b["title"], "author": " & ".join(library.author_list(b["author"])), "series": b["series"],
+        "series_index": b["series_index"], "has_cover": bool(b["has_cover"]),
+        # The first to have it asked for it. The others added it after them.
+        "requested_by": [club.display_name(c["member"]) for c in b["copies"]],
+    } for b in books]}
+
+
+@app.route("/api/shared")
+def shared_books():
+    if not shared.enabled():
+        abort(404)
+    _shared_publish()
+    return jsonify(_shared_state())
+
+
+@app.route("/api/shared", methods=["POST"])
+def switch_shared():
+    if not shared.enabled():
+        abort(404)
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data.get("on"), bool):
+        return jsonify({"ok": False, "error": "JSON request required"}), 415
+    shared.change_settings(_shared_settings_path(), lambda s: s.update(on=data["on"]))
+    _shared_publish()
+    return jsonify(_shared_state())
+
+
+@app.route("/api/shared/<sha>/cover")
+def shared_cover(sha):
+    if not shared.enabled() or not shared.load_settings(_shared_settings_path())["on"]:
+        abort(404)
+    return _cover_of_file(shared.file_of(sha))
+
+
+def _cover_of_file(path):
+    if path is None:
+        abort(404)
+    try:
+        content, mime, _ = library.cover_thumbnail(path, CONFIG_DIR / "cover-cache")
+    except Exception:
+        abort(404)
+    from io import BytesIO
+    resp = send_file(BytesIO(content), mimetype=mime)
+    # Private, because the address is no secret and the book may become one.
+    resp.headers["Cache-Control"] = "private, max-age=86400"
+    return resp
+
+
+@app.route("/api/shared/<sha>/add", methods=["POST"])
+def add_shared_book(sha):
+    if not request.is_json:
+        return jsonify({"ok": False, "error": "JSON request required"}), 415
+    if not shared.enabled() or not shared.load_settings(_shared_settings_path())["on"]:
+        abort(404)
+    with _upload_lock:
+        src = shared.file_of(sha)
+        if src is None:
+            return jsonify({"ok": False, "error": "This book is no longer shared."}), 404
+        library.refresh_library(current_library_folder())
+        if _owned_copy(library.read_book_metadata(src)):
+            return jsonify({"ok": False, "duplicate": True, "error": "This book is already in your library."}), 409
+        try:
+            shared.add(sha, _library_destination_for)
+        except FileNotFoundError:
+            return jsonify({"ok": False, "error": "This book is no longer shared."}), 404
+        except ValueError as e:
+            return jsonify({"ok": False, "error": str(e)}), 500
+    books = _add_places(library.refresh_library(current_library_folder()))
+    _club_publish(books)
+    _shared_publish(books)
+    return _library_answer(books)
+
+
+@app.route("/api/book/<book_id>/private", methods=["POST"])
+def keep_private(book_id):
+    """{"book": bool} and {"series": bool}: whether the others may see it."""
+    if not shared.enabled():
+        abort(404)
+    data = request.get_json(silent=True) or {}
+    if not data or any(not isinstance(data.get(k), (bool, type(None))) for k in ("book", "series")):
+        return jsonify({"ok": False, "error": "JSON request required"}), 415
+    try:
+        _, book = _book_path_by_id(book_id)
+    except (FileNotFoundError, ValueError):
+        return jsonify({"ok": False, "error": "Book not found"}), 404
+    shared.change_settings(_shared_settings_path(),
+                           lambda s: shared.set_private(s, book, only_book=data.get("book"), series=data.get("series")))
+    books = _add_places(library.scan_library(current_library_folder(), use_cache=True))
+    _shared_publish(books)
+    return _library_answer(books)
+
+
 # ---- Book club -------------------------------------------------------------
 
 _club_journal_lock = threading.Lock()
@@ -1354,35 +1509,124 @@ def _club_publish(books=None):
         app.logger.warning("book club: could not publish progress: %s", e)
 
 
-def _club_collect():
-    """Shelve club books a partner has sent. Returns True when any arrived."""
-    if not club.enabled() or not club.inbox_waiting():
-        return False
-    root = current_library_folder()
-    try:
-        moved = club.collect_inbox(library.scan_library(root, use_cache=True), _library_destination_for)
-    except Exception as e:
-        app.logger.warning("book club: could not collect inbox: %s", e)
-        return False
-    if moved:
-        _club_publish(library.refresh_library(root))
-    return bool(moved)
-
-
-def _club_conflict(path):
-    """An error response if a partner already owns their own copy, else None.
-
-    Sharing would give them a second copy beside theirs, so it is flagged
-    instead and left for a person to sort out.
-    """
+def _club_copies(path, books):
+    """The books on the shelves that are this one, and in no club yet."""
     meta = library.read_book_metadata(path)
-    owners = club.partners_owning(library.book_key_for(meta))
-    if not owners:
-        return None
-    names = " & ".join(club.display_name(m) for m in owners)
-    return jsonify({"ok": False, "conflict": True, "error":
-                    f"{names} already has a copy of \u201c{meta.get('title')}\u201d. "
-                    f"Remove that copy first, then add this one to the book club."}), 409
+    key = library.book_key_for(meta)
+    name = lambda b: (" ".join(str(b.get("title") or "").split()).casefold(), library.author_key(b.get("author")))
+    return [b for b in books if not b.get("club_id") and (b.get("key") == key or (name(meta)[0] and name(b) == name(meta)))]
+
+
+def _club_reading(path):
+    """The club others already read this book in, so that there is only one."""
+    books = library.scan_library(current_library_folder(), use_cache=True)
+    this = [{**library.read_book_metadata(path), "key": library.book_key_for(library.read_book_metadata(path)), "club_id": None}]
+    for offer in club.offers(books):
+        file = club.book_file(offer["club_id"])
+        if file and _club_copies(file, this) and library.same_text(path, file):
+            return offer["club_id"]
+    return None
+
+
+def _club_later():
+    """The clubs this reader said "Not now" to. They stay in the Club tab."""
+    try:
+        return set(json.loads((CONFIG_DIR / "club-later.json").read_text(encoding="utf-8")))
+    except (OSError, ValueError, TypeError):
+        return set()
+
+
+@app.route("/api/club/<club_id>/later", methods=["POST"])
+def club_not_now(club_id):
+    if not request.is_json:
+        return jsonify({"ok": False, "error": "JSON request required"}), 415
+    if club.book_file(club_id) is None:
+        abort(404)
+    _no_notice(club_id)
+    return jsonify({"ok": True})
+
+
+def _no_notice(club_id):
+    with _club_progress_lock:
+        shared._write_json(CONFIG_DIR / "club-later.json", sorted(_club_later() | {club_id}))
+
+
+@app.route("/api/book/<book_id>/club/leave", methods=["POST"])
+def leave_club(book_id):
+    """Stop reading a book along. The book stays, with its place and
+    highlights; the others no longer see those, nor this reader theirs."""
+    if not request.is_json:
+        return jsonify({"ok": False, "error": "JSON request required"}), 415
+    if not club.enabled():
+        abort(404)
+    try:
+        path, book = _book_path_by_id(book_id)
+    except (FileNotFoundError, ValueError):
+        return jsonify({"ok": False, "error": "Book not found"}), 404
+    if book.get("club_id"):
+        try:
+            _no_notice(book["club_id"])  # it can be joined again, from the tab
+            library.remove_club_id(path)
+        except Exception as e:
+            return jsonify({"ok": False, "error": _write_problem(e) or str(e)}), 500
+    books = library.refresh_library(current_library_folder())
+    _club_publish(books)
+    _shared_publish(books)
+    try:
+        _club_journal_state()  # takes this reader's highlights back at once
+    except OSError as e:
+        app.logger.warning("book club: could not take highlights back yet: %s", e)
+    return jsonify({"ok": True})
+
+
+@app.route("/api/club/<club_id>/cover")
+def club_cover(club_id):
+    return _cover_of_file(club.book_file(club_id))
+
+
+@app.route("/api/club/<club_id>/join", methods=["POST"])
+def join_club(club_id):
+    """Read a club book along. The reader's own copy joins as it is: only its
+    details gain a tag, so its places and highlights stay valid."""
+    if not request.is_json:
+        return jsonify({"ok": False, "error": "JSON request required"}), 415
+    root = current_library_folder()
+    with _upload_lock:
+        src = club.book_file(club_id)
+        books = library.refresh_library(root)
+        if any(b.get("club_id") == club_id for b in books):
+            return jsonify({"ok": True})
+        if src is None or library.read_club_id(src) != club_id:
+            return jsonify({"ok": False, "error": "Nobody is reading this book in the club any more."}), 404
+        own = _club_copies(src, books)
+        same = [b for b in own if library.same_text(library.resolve_book_path(root, b["path"]), src)]
+        if own and not same:
+            return jsonify({"ok": False, "error":
+                            f"Your copy of \u201c{own[0]['title']}\u201d is a different edition, so your places wouldn't match. "
+                            "To join, delete your copy first. Its place doesn't carry over."}), 409
+        try:
+            if same:
+                # With two copies, the one read last.
+                places = progress.load_progress().get("books", {})
+                book = max(same, key=lambda b: str((places.get(b["id"]) or {}).get("last_opened") or ""))
+                library.write_club_id(library.resolve_book_path(root, book["path"]), club_id)
+            else:
+                dest = _library_destination_for(src)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                # The library may be synced to a reader, so the file must
+                # appear there whole.
+                tmp = dest.with_name(f".{uuid.uuid4().hex}.part")
+                try:
+                    shutil.copyfile(src, tmp)
+                    os.replace(tmp, dest)
+                finally:
+                    tmp.unlink(missing_ok=True)
+        except Exception as e:
+            return jsonify({"ok": False, "error": _write_problem(e) or str(e)}), 500
+    books = library.refresh_library(root)
+    _club_publish(books)
+    _shared_publish(books)
+    return jsonify({"ok": True})
 
 
 def _is_club_book(book_id):
@@ -1396,13 +1640,14 @@ def _is_club_book(book_id):
 def club_state():
     if not club.enabled():
         return jsonify({"enabled": False})
-    # Collect first: the app asks for this before the library, and a book
-    # that has just arrived should already be badged.
-    if not _club_collect():
-        _club_publish()
+    _club_publish()
     data = club.state()
+    books = library.scan_library(current_library_folder(), use_cache=True)
+    later = _club_later()
+    data["offers"] = [{**o, "have": bool(_club_copies(club.book_file(o["club_id"]), books)), "later": o["club_id"] in later}
+                      for o in club.offers(books) if club.book_file(o["club_id"])]
     # Which local book is which club book, so the app can badge its cards.
-    data["local"] = {b["club_id"]: b["id"] for b in library.scan_library(current_library_folder(), use_cache=True) if b.get("club_id")}
+    data["local"] = {b["club_id"]: b["id"] for b in books if b.get("club_id")}
     return jsonify(data)
 
 
@@ -1423,7 +1668,7 @@ def book_club_positions(book_id):
 
 @app.route("/api/book/<book_id>/club", methods=["POST"])
 def add_book_to_club(book_id):
-    """Make a book already in the library a club book, and share it."""
+    """Make a book already in the library a club book, and ask the others."""
     if not request.is_json:
         return jsonify({"ok": False, "error": "JSON request required"}), 415
     if not club.enabled():
@@ -1435,25 +1680,22 @@ def add_book_to_club(book_id):
     except (FileNotFoundError, ValueError):
         return jsonify({"ok": False, "error": "Book not found"}), 404
     try:
-        # Also when sending it again: a partner may have got a copy of their own.
-        conflict = _club_conflict(path)
-        if conflict:
-            return conflict
         if not book.get("club_id"):
             # Only the OPF changes: the spine, and so every saved position and
             # passage in this book, stays valid.
-            library.write_club_id(path, club.new_club_id())
-        shared_with = club.share_book(path)
+            library.write_club_id(path, _club_reading(path) or club.new_club_id())
     except Exception as e:
         return jsonify({"ok": False, "error": _write_problem(e) or str(e)}), 500
     books = library.refresh_library(current_library_folder())
     _club_publish(books)
-    return jsonify({"ok": True, "shared_with": [club.display_name(m) for m in shared_with]})
+    # Joining changed the file, and Shared must not hand out the old one.
+    _shared_publish(books)
+    return jsonify({"ok": True, "asked": [club.display_name(m) for m in club.partners()]})
 
 
 def _club_loop():
-    # Books a partner shares, and positions synced from the reader, should
-    # turn up without anyone opening the app first.
+    # Positions synced from the reader should turn up without anyone opening
+    # the app first.
     last_seen = None
     ticks = 0
     while True:
@@ -1465,9 +1707,8 @@ def _club_loop():
                 seen = progress.PROGRESS_PATH.stat().st_mtime_ns
             except OSError:
                 seen = 0
-            # Every ten minutes regardless, so the list of owned books a
-            # partner checks for duplicates follows changes made on disk.
-            if _club_collect() or seen != last_seen or ticks % 10 == 0:
+            # Every ten minutes regardless, to follow changes made on disk.
+            if seen != last_seen or ticks % 10 == 0:
                 _club_publish()
                 last_seen = seen
             with _club_journal_lock:

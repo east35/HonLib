@@ -13,6 +13,10 @@ services:
       - ./config:/data/config
       # Only used when EBOOK_LIB_CLUB_DIR is set.
       - ${EBOOK_LIB_CLUB_DIR:-./data/club}:/data/club
+      # Only used when EBOOK_LIB_SHARED_DIR is set. This copy reads everyone's
+      # part and writes its own.
+      - ${EBOOK_LIB_SHARED_DIR:-./data/shared}:/data/shared:ro
+      - ${EBOOK_LIB_SHARED_DIR:-./data/shared}/${EBOOK_LIB_MEMBER:-me}:/data/shared/${EBOOK_LIB_MEMBER:-me}
     # Every setting in .env reaches HonLib. The ones below are set here instead,
     # because inside the container the folders have fixed names.
     env_file:
@@ -26,9 +30,11 @@ services:
       EBOOK_LIB_JOURNAL_DIR: /data/journal
       EBOOK_LIB_CONTAINER: "1"
       EBOOK_LIB_CLUB_DIR: ${EBOOK_LIB_CLUB_DIR:+/data/club}
+      EBOOK_LIB_SHARED_DIR: ${EBOOK_LIB_SHARED_DIR:+/data/shared}
       EBOOK_LIB_PASSWORD: ${EBOOK_LIB_PASSWORD:-}
       EBOOK_LIB_USERNAME: ${EBOOK_LIB_USERNAME:-}
       EBOOK_LIB_NO_PASSWORD: ${EBOOK_LIB_NO_PASSWORD:-}
+      EBOOK_LIB_TEST_COPY: ${EBOOK_LIB_TEST_COPY:-}
       EBOOK_LIB_COOKIE_SECURE: ${EBOOK_LIB_COOKIE_SECURE:-}
       EBOOK_LIB_CROSSPOINT_SYNC_USERNAME: ${EBOOK_LIB_CROSSPOINT_SYNC_USERNAME:-}
       EBOOK_LIB_CROSSPOINT_SYNC_PASSWORD: ${EBOOK_LIB_CROSSPOINT_SYNC_PASSWORD:-}

@@ -180,5 +180,71 @@ class ReadingProgressTests(unittest.TestCase):
         self.assertNotIn("replaced", progress.get_book_progress("one"))
 
 
+    # ---- places that waited on a device ----
+
+    def place(self, book="one"):
+        return progress.get_book_progress(book)
+
+    def read_ago(self, seconds, **fields):
+        """Pretend the place on record arrived `seconds` ago."""
+        data = progress.load_progress()
+        when = progress.datetime.now(progress.timezone.utc) - progress.timedelta(seconds=seconds)
+        data["books"]["one"].update(last_opened=when.isoformat().replace("+00:00", "Z"), **fields)
+        progress.save_progress(data)
+
+    def test_a_waiting_place_wins_when_read_later_and_further_on(self):
+        base = progress.update_book_progress("one", cfi="a", percent=0.1)["entry"]["last_opened"]
+        progress.update_book_progress("one", cfi="phone", percent=0.5)
+        self.read_ago(3600)
+        base = "2020-01-01T00:00:00Z"
+        late = progress.update_book_progress("one", cfi="earlier", percent=0.2, base=base, age=7200)
+        self.assertTrue(late["stale"])
+        self.assertEqual(self.place()["cfi"], "phone")
+        # Read later, but on a device that was left behind.
+        behind = progress.update_book_progress("one", cfi="behind", percent=0.49, base=base, age=60)
+        self.assertTrue(behind["stale"])
+        self.assertEqual(self.place()["cfi"], "phone")
+        self.assertNotIn("replaced", self.place())
+        won = progress.update_book_progress("one", cfi="later", percent=0.51, base=base, age=60)
+        self.assertFalse(won["stale"])
+        self.assertEqual(self.place()["cfi"], "later")
+
+    def test_a_waiting_place_for_a_book_without_one_is_saved(self):
+        saved = progress.update_book_progress("one", cfi="a", percent=0.2, first=True, age=60)
+        self.assertFalse(saved["stale"])
+        self.assertEqual(self.place()["cfi"], "a")
+
+    def test_a_waiting_place_that_loses_is_kept_when_it_was_further_on(self):
+        progress.update_book_progress("one", cfi="phone", percent=0.3)
+        late = progress.update_book_progress("one", cfi="far", percent=0.6, first=True, age=7200)
+        self.assertTrue(late["stale"])
+        self.assertEqual((self.place()["cfi"], self.place()["replaced"]["cfi"]), ("phone", "far"))
+
+    def test_when_a_place_was_read_counts_and_not_when_it_arrived(self):
+        progress.update_book_progress("one", cfi="old", percent=0.1)
+        self.read_ago(9000)
+        old = "2020-01-01T00:00:00Z"
+        # Read two hours ago, and sent only now ...
+        progress.update_book_progress("one", cfi="reader", percent=0.2, base=old, age=7200)
+        # ... so one read an hour ago on another device is still the later one.
+        self.assertFalse(progress.update_book_progress("one", cfi="tablet", percent=0.3, base=old, age=3600)["stale"])
+        self.assertEqual(self.place()["cfi"], "tablet")
+        progress.update_book_progress("one", cfi="now", percent=0.4)
+        self.assertNotIn("read_at", self.place())
+
+    def test_without_an_age_an_old_token_is_refused_as_before(self):
+        progress.update_book_progress("one", cfi="phone", percent=0.5)
+        before = self.place()
+        for unknown in (None, -5, "soon", float("nan"), 1e300):
+            self.assertTrue(progress.update_book_progress(
+                "one", cfi="x", percent=0.1, base="2020-01-01T00:00:00Z", age=unknown)["stale"], unknown)
+        self.assertEqual(self.place(), before)
+
+    def test_sending_the_same_save_twice_changes_nothing(self):
+        base = progress.update_book_progress("one", cfi="a", percent=0.1)["entry"]["last_opened"]
+        first = progress.update_book_progress("one", cfi="b", percent=0.2, base=base)
+        again = progress.update_book_progress("one", cfi="b", percent=0.2, base=base, age=30)
+        self.assertEqual(again, first)
+
 if __name__ == "__main__":
     unittest.main()

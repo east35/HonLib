@@ -12,6 +12,9 @@ const els = {
   ircStop: $("#irc-stop"), siteUrl: $("#site-url"), siteDownload: $("#site-download"), siteStop: $("#site-stop"), siteLog: $("#site-log"),
   uploadFiles: $("#upload-files"), uploadChoose: $("#upload-choose"), uploadStatus: $("#upload-status"),
   replacedBar: $("#replaced-bar"), replacedLabel: $("#replaced-label"), replacedBack: $("#replaced-back"), replacedKeep: $("#replaced-keep"),
+  segClub: $("#seg-club"), paneClub: $("#pane-club"), clubEmpty: $("#club-empty"), clubOffers: $("#club-offers"),
+  segShared: $("#seg-shared"), paneShared: $("#pane-shared"), sharedOff: $("#shared-off"), sharedOn: $("#shared-on"), sharedList: $("#shared-list"), sharedSearch: $("#shared-search"), sharedCount: $("#shared-count"), sharedResults: $("#shared-results"), sharedStop: $("#shared-stop"), sharedProblem: $("#shared-problem"),
+  bookActionPrivate: $("#book-action-private"), bookActionPrivateSeries: $("#book-action-private-series"),
   segAdd: $("#seg-add"), segStaging: $("#seg-staging"), paneAdd: $("#pane-add"), paneStaging: $("#pane-staging"),
   library: $("#library"), librarySection: $("#library-section"), inprogress: $("#inprogress"), inprogressSection: $("#inprogress-section"), finished: $("#finished"), finishedSection: $("#finished-section"),
   flatSection: $("#flat-section"), flatResults: $("#flat-results"), resultsHead: $("#results-head"), resultsClear: $("#results-clear"), shelvesToggle: $("#shelves-toggle"),
@@ -20,7 +23,7 @@ const els = {
   recoveryNotice: $("#recovery-notice"), recoveryNoticeMessage: $("#recovery-notice-message"), recoveryNoticeDismiss: $("#recovery-notice-dismiss"),
   readerUnsaved: $("#reader-unsaved"),
   openMenu: $("#open-menu"), drawer: $("#drawer"), libSearch: $("#lib-search"), viewToggle: $("#view-toggle"), sortToggle: $("#sort-toggle"), sortDir: $("#sort-dir"), filterAuthor: $("#filter-author"), filterSeries: $("#filter-series"), clearFilters: $("#clear-filters"), libFont: $("#lib-font"),
-  bookActionsModal: $("#book-actions-modal"), bookActionsTitle: $("#book-actions-title"), bookActionReset: $("#book-action-reset"), bookActionDelete: $("#book-action-delete"),
+  bookActionsModal: $("#book-actions-modal"), bookActionsTitle: $("#book-actions-title"), bookActionReset: $("#book-action-reset"), bookActionDevice: $("#book-action-device"), bookActionDelete: $("#book-action-delete"),
   clubPageReaders: $("#club-page-readers"),
   reader: $("#reader"), viewer: $("#epub-viewer"), readerLoading: $("#reader-loading"), readerClose: $("#reader-close"), tocView: $("#toc-view"), tocList: $("#toc-list"), tocLocation: $("#toc-location"), tocBack: $("#toc-back"), tocToggle: $("#toc-toggle"), tocContentsTab: $("#toc-contents-tab"), tocBookmarksTab: $("#toc-bookmarks-tab"), bookmarksList: $("#bookmarks-list"), bookmarkToggle: $("#bookmark-toggle"), readerTheme: $("#reader-theme"), readerFullscreen: $("#reader-fullscreen"), readerSpread: $("#reader-spread"), readerColumns: $("#reader-columns"), readerProgressToggle: $("#reader-progress-toggle"), readerProgress: $("#reader-progress"), readerProgressTrack: $("#reader-progress-track"), readerProgressFill: $("#reader-progress-fill"), readerProgressSegments: $("#reader-progress-segments"), readerProgressLabel: $("#reader-progress-label"), readerProgressCycle: $("#reader-progress-cycle"), sizeToggle: $("#reader-size"), readerFonts: $("#reader-fonts"), readerRefresh: $("#reader-refresh"), readerRefreshPanel: $("#reader-refresh-panel"), readerRefreshSlider: $("#reader-refresh-slider"), readerRefreshValue: $("#reader-refresh-value"), readerCollapse: $("#reader-collapse"), dictPopover: $("#dict-popover"), passageSheet: $("#passage-sheet"), tocPassagesTab: $("#toc-passages-tab"), passagesPanel: $("#passages-panel"), passagesList: $("#passages-list"), passagesScopeBook: $("#passages-scope-book"), passagesScopeJournal: $("#passages-scope-journal"), passagesSearch: $("#passages-search"), passagesTag: $("#passages-tag"), visitBar: $("#visit-bar"), visitLabel: $("#visit-label"), visitBack: $("#visit-back"), visitPlace: $("#visit-place"), hitLeft: $("#reader-hit-left"), hitCenter: $("#reader-hit-center"), hitRight: $("#reader-hit-right"), hitBack: $("#reader-hit-back"), hitMenu: $("#reader-hit-menu"),
 };
@@ -303,6 +306,7 @@ const LAST_PROGRESS_KEY = "ebook-library.lastProgress";
 // own }. Written before each save is sent and cleared by its answer, so a page
 // read without a connection is still here after a reload. `own` is the CFIs
 // sent since the last answer: a save can arrive and only its answer get lost.
+// `at` is when it was read, on this device's clock.
 const PENDING_PLACES_KEY = "ebook-library.pendingPlaces";
 function readStored(key) {
   try { const value = JSON.parse(localStorage.getItem(key) || "{}"); return value && typeof value === "object" ? value : {}; } catch { return {}; }
@@ -360,7 +364,7 @@ async function saveBookProgress(book, cfi, percent) {
   // that is a step behind will echo back at us.
   noteOwnWrite(book.id, cfi);
   const waiting = pendingPlaces[book.id];
-  setPending(book.id, { ...baseFor(book.id), cfi, percent, own: [...(waiting?.own || []), cfi].slice(-OWN_WRITE_MEMORY) });
+  setPending(book.id, { ...baseFor(book.id), cfi, percent, at: Date.now(), own: [...(waiting?.own || []), cfi].slice(-OWN_WRITE_MEMORY) });
   return queueSend(book.id);
 }
 // What this device last knew of the server's place, for the staleness check:
@@ -388,6 +392,9 @@ async function sendPlace(bookId, retried = false) {
   const current = () => pendingPlaces[bookId] === place;
   // Tokens move on while saves queue up; use the newest one this session has.
   const known = progressBases.has(bookId) ? baseFor(bookId) : { base: place.base || null, first: !!place.first };
+  // A place that couldn't be sent when it was read says how long it waited, so
+  // that the server can tell which of two places was read last.
+  if (unsavedPlaces.has(bookId) && place.at) known.age = (Date.now() - place.at) / 1000;
   const failed = () => { if (pendingPlaces[bookId]) unsavedPlaces.add(bookId); updateUnsaved(); };
   let res, data;
   try {
@@ -415,6 +422,7 @@ async function sendPlace(bookId, retried = false) {
       if (currentBook?.id === bookId && !own && !(await resyncReaderTo(entry)) && currentBook?.id === bookId) {
         progressBases.set(bookId, known.base || (known.first ? null : undefined));
       }
+      updateReplacedBar();
     }
     updateUnsaved();
     return;
@@ -519,7 +527,10 @@ async function refreshOpenReaderProgress() {
   // new its timestamp looks — it is our own page turn coming back around.
   // Unless the e-reader sent it, which can be to a page this session was on.
   const jumped = !!entry.replaced && entry.replaced.at === entry.last_opened;
-  if (base && isNewerToken(entry.last_opened, base) && (jumped || !isOwnWrite(currentBook.id, entry.cfi))) {
+  // The app stamps a place it keeps offline itself, in nine decimals. That time
+  // can be later than the newer place's, so any other answer counts.
+  const newer = /\.\d{9}Z$/.test(base || "") ? entry.last_opened !== base : base && isNewerToken(entry.last_opened, base);
+  if (newer && (jumped || !isOwnWrite(currentBook.id, entry.cfi))) {
     const id = currentBook.id;
     if (!(await resyncReaderTo(entry)) || currentBook?.id !== id) return;
     progress.books[id] = entry;
@@ -554,9 +565,18 @@ function showLibraryError(message, e) {
 }
 
 function setLibraryData(res) {
+  if (res.test) markTestCopy();
   if (libraryFailed) { libraryFailed = false; renderSyncNotice(); }
   allBooks = (res.books || []).map((b) => ({ ...b, ...(progress.books[b.id] || {}) }));
   populateFilters();
+}
+
+// A copy for trying things out must never pass for the real library. Only ever
+// switched on: an answer without the mark isn't proof of the opposite.
+function markTestCopy() {
+  document.body.classList.add("test-copy");
+  document.title = "HonLib Test";
+  document.querySelector(".brand h1").textContent = "HonLib Test";
 }
 
 function bookKind(b) { return isFinished(b) ? "complete" : isInProgress(b) ? "inprogress" : "library"; }
@@ -997,9 +1017,21 @@ function openBookActions(book, mode = "maintenance") {
   bookActionsMode = mode;
   els.bookActionsTitle.textContent = book.title;
   els.bookActionReset.textContent = mode === "unread" ? "Read" : "Reset progress";
-  els.bookActionDelete.textContent = mode === "unread" ? "Remove" : "Delete book";
+  // Next to "Remove from this device", "Remove" would be too easy to mistake.
+  els.bookActionDelete.textContent = book.kept !== undefined ? "Delete from HonLib" : mode === "unread" ? "Remove" : "Delete book";
   els.bookActionReset.disabled = false;
   els.bookActionDelete.disabled = false;
+  // Only the Android app says whether it keeps a book on the device.
+  els.bookActionDevice.classList.toggle("hidden", book.kept === undefined);
+  els.bookActionDevice.textContent = book.kept ? "Remove from this device" : "Keep on this device";
+  els.bookActionDevice.disabled = false;
+  // Only where there are others to keep it from. A private series says it all.
+  els.bookActionPrivate.classList.toggle("hidden", book.private === undefined || book.private_series);
+  els.bookActionPrivate.textContent = book.private ? "Show in Shared" : "Keep private";
+  els.bookActionPrivate.disabled = false;
+  els.bookActionPrivateSeries.classList.toggle("hidden", book.private === undefined || !book.series);
+  els.bookActionPrivateSeries.textContent = book.private_series ? "Show series in Shared" : "Keep series private";
+  els.bookActionPrivateSeries.disabled = false;
   renderClubPanel(book);
   renderClubAction(book);
   // Focus the title, not a button: a focused first button gets the browser's
@@ -1014,6 +1046,36 @@ function closeBookActions() {
 els.bookActionsModal.addEventListener("click", (e) => {
   if (e.target === els.bookActionsModal || e.target.hasAttribute("data-close-book-actions")) closeBookActions();
 });
+els.bookActionDevice.addEventListener("click", async () => {
+  const book = bookActionsBook;
+  if (!book) return;
+  els.bookActionDevice.disabled = true;
+  try {
+    const { kept } = await api(`/api/device/book/${encodeURIComponent(book.id)}`, { method: "POST", body: JSON.stringify({ keep: !book.kept }) });
+    for (const b of allBooks) if (b.id === book.id) b.kept = kept;
+    renderSections();
+    closeBookActions();
+  } catch (e) {
+    alert("Couldn't change that: " + e.message);
+    els.bookActionDevice.disabled = false;
+  }
+});
+for (const [button, what, field] of [[els.bookActionPrivate, "book", "private"], [els.bookActionPrivateSeries, "series", "private_series"]]) {
+  button.addEventListener("click", async () => {
+    const book = bookActionsBook;
+    if (!book) return;
+    button.disabled = true;
+    try {
+      await api(`/api/book/${encodeURIComponent(book.id)}/private`, { method: "POST", body: JSON.stringify({ [what]: !book[field] }) });
+      setLibraryData(await api("/api/library"));
+      renderSections();
+      closeBookActions();
+    } catch (e) {
+      alert("Couldn't change that: " + e.message);
+      button.disabled = false;
+    }
+  });
+}
 els.bookActionReset.addEventListener("click", async () => {
   const book = bookActionsBook;
   if (!book) return;
@@ -1048,6 +1110,7 @@ const CLUB_NUDGE_CHAPTERS = 2;   // how far apart before anyone is nudged
 async function loadClub() {
   try { clubState = await api("/api/club"); } catch { clubState = { enabled: false }; }
   renderClubReminder();
+  renderClubOffers();
 }
 function clubPartners() {
   return clubState.enabled ? (clubState.members || []).filter((m) => m.id !== clubState.me) : [];
@@ -1169,7 +1232,7 @@ function clubGap(club, member) {
 function memberPlace(club, member, clubId) {
   const m = club.members[member];
   const entry = m?.books[clubId];
-  if (!entry) return { text: "No copy yet", percent: 0 };
+  if (!entry) return { text: "Hasn't joined", percent: 0 };
   const percent = entry.percent || 0;
   const order = (id) => club.books.findIndex((b) => b.club_id === id);
   if (percent >= 0.995) return { text: "Finished", percent: 1 };
@@ -1183,7 +1246,10 @@ function memberPlace(club, member, clubId) {
 // The nudge for one club, or null when everyone is close enough together.
 function clubNudge(club) {
   let worst = null;
+  const reads = (member) => Object.keys(club.members[member]?.books || {}).length > 0;
+  if (!reads(clubState.me)) return null; // asked, but not joined
   for (const p of clubPartners()) {
+    if (!reads(p.id)) continue;
     const gap = clubGap(club, p.id);
     if (gap == null || Math.abs(gap) < CLUB_NUDGE_CHAPTERS) continue;
     if (!worst || Math.abs(gap) > Math.abs(worst.gap)) worst = { partner: p, gap };
@@ -1224,7 +1290,9 @@ function renderClubPanel(book) {
   const shared = store.clubJournalForBook({ ...book, club_id: clubId });
   panel.innerHTML = `<div class="club-head">Book club<span>${escapeHtml(club.name)}</span></div>${rows}` +
     (shared ? '<button type="button" class="btn" data-open-club-journal>Open Club Journal</button>' : "") +
-    (nudge ? `<div class="club-nudge">${escapeHtml(nudge.text)}</div>` : "");
+    (nudge ? `<div class="club-nudge">${escapeHtml(nudge.text)}</div>` : "") +
+    '<button type="button" class="btn" data-leave-club>Leave Book Club</button>';
+  panel.querySelector("[data-leave-club]").addEventListener("click", (e) => leaveClub(book, club, clubId, e.currentTarget));
   panel.querySelector("[data-open-club-journal]")?.addEventListener("click", () => {
     closeBookActions();
     openJournal(shared.id);
@@ -1240,8 +1308,7 @@ function renderClubAction(book) {
   const show = partners.length > 0 && !clubBookOf(book);
   button.classList.toggle("hidden", !show);
   button.disabled = false;
-  button.textContent = show ? "Add to Book Club" : "";
-  renderClubAgain(book);
+  button.textContent = show ? `Read with ${partners.map((m) => m.name).join(" & ")}` : "";
   button.onclick = async () => {
     button.disabled = true;
     button.textContent = "Adding…";
@@ -1258,27 +1325,74 @@ function renderClubAction(book) {
   };
 }
 
-// A partner who lost their copy, or joined after it was shared, can be sent it
-// again. Anyone who still has it is left with the one they have.
-function renderClubAgain(book) {
-  const button = $("#book-action-club-again"), shared = clubBookOf(book);
-  const missing = shared ? clubPartners().filter((m) => !shared.club.members[m.id]?.books[shared.clubId]) : [];
-  button.classList.toggle("hidden", !missing.length);
-  button.disabled = false;
-  if (!missing.length) return;
-  const names = missing.map((m) => m.name).join(" & ");
-  button.textContent = `Send to ${names} again`;
-  button.onclick = async () => {
-    button.disabled = true;
-    try {
-      await api(`/api/book/${encodeURIComponent(book.id)}/club`, { method: "POST", body: "{}" });
-      button.textContent = `Sent to ${names}`;
-    } catch (e) {
-      alert("Couldn't send it: " + e.message);
-      renderClubAgain(book);
-    }
-  };
+// ---- Club books others are reading ----
+// In the Club tab until joined, and in the banner until answered.
+function clubOfferText(offer) {
+  const who = clubReaderNames.format(offer.readers);
+  return offer.readers.length === 1 ? `${who} wants to read “${offer.title}” with you.` : `${who} are reading “${offer.title}” together.`;
 }
+function clubJoinMeans(offer) {
+  return "Everyone who joins sees each other's places and highlights in this book." +
+    (offer.have ? " Your copy stays as it is, with your place. The highlights you already made in it are shown too." : "");
+}
+function renderClubOffers() {
+  els.segClub.classList.toggle("hidden", !clubState.enabled);
+  const offers = clubState.offers || [];
+  els.segClub.textContent = offers.length ? `Club (${offers.length})` : "Club";
+  els.clubEmpty.textContent = offers.length ? "Join to see each other's places and highlights in a book."
+    : "No club books to join. To start one, choose “Read with” in a book's options.";
+  els.clubOffers.innerHTML = offers.map((o) => `
+    <div class="irc-result shared-book" data-club-id="${escapeHtml(o.club_id)}">
+      <div class="shared-cover">${o.has_cover ? `<img src="/api/club/${encodeURIComponent(o.club_id)}/cover" alt="" loading="lazy" decoding="async">` : ""}</div>
+      <div class="irc-result-main">
+        <div class="irc-title">${escapeHtml(o.title)}</div>
+        <div class="irc-meta">${escapeHtml([o.author, o.series && `${o.series}${o.series_index ? ` #${o.series_index}` : ""}`].filter(Boolean).join(" · "))}</div>
+        <div class="staging-note">${escapeHtml(`${clubReaderNames.format(o.readers)} ${o.readers.length === 1 ? "is" : "are"} reading this${o.have ? " · you have a copy" : ""}`)}</div>
+      </div>
+      <button type="button" class="btn" data-club-join aria-label="Join ${escapeHtml(o.title)}">Join</button>
+    </div>`).join("");
+}
+async function joinClub(offer, button) {
+  button.disabled = true;
+  try {
+    await api(`/api/club/${encodeURIComponent(offer.club_id)}/join`, { method: "POST", body: "{}" });
+    await loadClub();
+    // Through the usual address, so that the Android app hears of the new book.
+    setLibraryData(await api("/api/library"));
+    await store.sync();
+    renderSections();
+  } catch (e) {
+    alert("Couldn't join: " + e.message);
+  }
+  button.disabled = false;
+}
+async function leaveClub(book, club, clubId, button) {
+  const others = clubPartners().filter((m) => club.members[m.id]?.books[clubId]).map((m) => m.name);
+  const what = others.length
+    ? `The book, your place and your highlights stay. ${clubReaderNames.format(others)} will no longer see your place and highlights in it, and you won't see theirs. You can join again in the Club tab.`
+    : "The book, your place and your highlights stay. Nobody has joined yet, so the others are no longer asked.";
+  if (!confirm(`Leave the book club for “${book.title}”?\n\n${what}`)) return;
+  button.disabled = true;
+  try {
+    await api(`/api/book/${encodeURIComponent(book.id)}/club/leave`, { method: "POST", body: "{}" });
+    await loadClub();
+    setLibraryData(await api("/api/library"));
+    await store.sync();
+    renderSections();
+    if (bookActionsBook) { renderClubPanel(bookActionsBook); renderClubAction(bookActionsBook); }
+  } catch (e) {
+    alert("Couldn't leave: " + e.message);
+    button.disabled = false;
+  }
+}
+els.segClub.addEventListener("click", () => { setAddTab("club"); loadClub(); });
+els.clubOffers.addEventListener("click", (e) => {
+  const button = e.target.closest("[data-club-join]");
+  const offer = button && clubState.offers.find((o) => o.club_id === button.closest("[data-club-id]").dataset.clubId);
+  if (offer && (!offer.have || confirm(`Join with your copy of “${offer.title}”?\n\n${clubJoinMeans(offer)}`))) joinClub(offer, button);
+});
+// The Android app stays open for days, so a request is looked for on return.
+document.addEventListener("visibilitychange", () => { if (!document.hidden && clubState.enabled && !currentBook) loadClub(); });
 
 function clubReminder() {
   if (!clubState.enabled) return null;
@@ -1292,13 +1406,28 @@ function clubReminder() {
 function renderClubReminder() {
   const banner = $("#club-reminder");
   if (!banner) return;
+  const join = $("#club-reminder-join"), dismiss = $("#club-reminder-dismiss");
+  const offer = (clubState.offers || []).find((o) => !o.later);
+  join.classList.toggle("hidden", !offer);
+  dismiss.textContent = offer ? "Not now" : "Dismiss";
+  if (offer) {
+    $("#club-reminder-message").textContent = `${clubOfferText(offer)} ${clubJoinMeans(offer)}`;
+    banner.classList.remove("hidden");
+    join.onclick = () => joinClub(offer, join);
+    dismiss.onclick = async () => {
+      offer.later = true;
+      renderClubReminder();
+      try { await api(`/api/club/${encodeURIComponent(offer.club_id)}/later`, { method: "POST", body: "{}" }); } catch {}
+    };
+    return;
+  }
   const reminder = clubReminder();
   let dismissed = "";
   try { dismissed = localStorage.getItem(CLUB_DISMISSED_KEY) || ""; } catch {}
   if (!reminder || dismissed.split(",").includes(reminder.key)) { banner.classList.add("hidden"); return; }
   $("#club-reminder-message").textContent = reminder.text;
   banner.classList.remove("hidden");
-  $("#club-reminder-dismiss").onclick = () => {
+  dismiss.onclick = () => {
     try { localStorage.setItem(CLUB_DISMISSED_KEY, [reminder.key, ...dismissed.split(",").filter(Boolean)].slice(0, 50).join(",")); } catch {}
     renderClubReminder();
   };
@@ -1364,14 +1493,83 @@ async function stopJobs(stopEl) {
 }
 
 function setAddTab(tab) {
-  const staging = tab === "staging";
-  els.paneAdd.classList.toggle("hidden", staging);
-  els.paneStaging.classList.toggle("hidden", !staging);
-  els.segAdd.classList.toggle("active", !staging);
-  els.segAdd.setAttribute("aria-selected", String(!staging));
-  els.segStaging.classList.toggle("active", staging);
-  els.segStaging.setAttribute("aria-selected", String(staging));
+  for (const [name, button, pane] of [["add", els.segAdd, els.paneAdd], ["staging", els.segStaging, els.paneStaging], ["shared", els.segShared, els.paneShared], ["club", els.segClub, els.paneClub]]) {
+    pane.classList.toggle("hidden", name !== tab);
+    button.classList.toggle("active", name === tab);
+    button.setAttribute("aria-selected", String(name === tab));
+  }
 }
+
+// ---- Shared: every book on this server ----
+let sharedBooks = [];
+function renderShared(state) {
+  els.sharedProblem.classList.add("hidden");
+  els.sharedOff.classList.toggle("hidden", state.on);
+  els.sharedList.classList.toggle("hidden", !state.on);
+  sharedBooks = state.books;
+  renderSharedBooks();
+}
+function sharedRequest(book) {
+  const [first, ...others] = book.requested_by;
+  const list = (names) => names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+  return `Requested by ${first}` + (others.length ? ` · also added by ${list(others)}` : "");
+}
+function renderSharedBooks() {
+  const words = els.sharedSearch.value.toLocaleLowerCase().split(/\s+/).filter(Boolean);
+  const shown = sharedBooks.filter((b) => {
+    const text = [b.title, b.author, b.series, ...b.requested_by].join(" ").toLocaleLowerCase();
+    return words.every((w) => text.includes(w));
+  });
+  els.sharedCount.textContent = !sharedBooks.length ? "Nothing here that you don't have." : !shown.length ? "No books match." : `${shown.length} ${shown.length === 1 ? "book" : "books"}`;
+  els.sharedResults.innerHTML = shown.map((b) => `
+    <div class="irc-result shared-book" data-shared-id="${escapeHtml(b.id)}">
+      <div class="shared-cover">${b.has_cover ? `<img src="/api/shared/${encodeURIComponent(b.id)}/cover" alt="" loading="lazy" decoding="async">` : ""}</div>
+      <div class="irc-result-main">
+        <div class="irc-title">${escapeHtml(b.title)}</div>
+        <div class="irc-meta">${escapeHtml([b.author, b.series && `${b.series}${b.series_index ? ` #${b.series_index}` : ""}`].filter(Boolean).join(" · "))}</div>
+        <div class="staging-note">${escapeHtml(sharedRequest(b))}</div>
+      </div>
+      ${b.added ? `<div class="shared-have">Added</div>` : `<button type="button" class="btn" data-shared-add aria-label="Add ${escapeHtml(b.title)}">Add</button>`}
+    </div>`).join("");
+}
+async function askShared(ask) {
+  try { renderShared(await ask()); }
+  catch (e) {
+    els.sharedOff.classList.add("hidden");
+    els.sharedList.classList.add("hidden");
+    els.sharedProblem.textContent = `Couldn't load the shared books: ${e.message}`;
+    els.sharedProblem.classList.remove("hidden");
+  }
+}
+async function switchShared(button, on) {
+  button.disabled = true;
+  await askShared(() => api("/api/shared", { method: "POST", body: JSON.stringify({ on }) }));
+  button.disabled = false;
+}
+els.segShared.addEventListener("click", () => { setAddTab("shared"); askShared(() => api("/api/shared")); });
+els.sharedOn.addEventListener("click", () => switchShared(els.sharedOn, true));
+els.sharedStop.addEventListener("click", () => {
+  if (confirm("Turn off Shared?\n\nOthers no longer see your books, and you no longer see theirs. Books that were already added stay.")) switchShared(els.sharedStop, false);
+});
+els.sharedSearch.addEventListener("input", renderSharedBooks);
+els.sharedResults.addEventListener("click", async (e) => {
+  const button = e.target.closest("[data-shared-add]");
+  if (!button) return;
+  const book = sharedBooks.find((b) => b.id === button.closest("[data-shared-id]").dataset.sharedId);
+  button.disabled = true;
+  button.textContent = "Adding…";
+  try {
+    await api(`/api/shared/${encodeURIComponent(book.id)}/add`, { method: "POST", body: "{}" });
+    book.added = true; // stays in sight until the tab is opened again
+  } catch (e) {
+    if (e.data?.duplicate) book.added = true;
+    else alert("Couldn't add it: " + e.message);
+  }
+  renderSharedBooks();
+  // Through the usual address, so that the Android app hears of the new book.
+  try { setLibraryData(await api("/api/library")); renderSections(); } catch {}
+});
+
 function updateStagingTab(count) {
   els.segStaging.textContent = count ? `Staging (${count})` : "Staging";
 }
@@ -1401,7 +1599,8 @@ function stagingForm(item) {
         <button type="button" class="btn ghost" data-cover-search>Find covers</button>
         <div class="cover-candidates" data-cover-candidates></div>
       </div>
-      ${clubPartners().length ? `<label class="staging-club"><input type="checkbox" data-book-club> Book club: also add to ${escapeHtml(clubPartners().map((m) => m.name).join(" & "))}'s library</label>` : ""}
+      ${clubPartners().length ? `<label class="staging-club"><input type="checkbox" data-book-club> Book club: ask ${escapeHtml(clubPartners().map((m) => m.name).join(" & "))} to read it with you</label>` : ""}
+      ${HAS_SHARED ? `<label class="staging-club"><input type="checkbox" data-private> Keep private: don't show it in Shared</label>` : ""}
       <div class="row"><button type="button" class="btn primary" data-stage-import>Import</button></div>
     </div>`;
 }
@@ -1475,6 +1674,7 @@ function wireStagingForm(item, row) {
     const selected = form.querySelector("[data-cover-url].selected");
     if (selected) payload.cover_url = selected.dataset.coverUrl;
     if (form.querySelector("[data-book-club]")?.checked) payload.book_club = true;
+    if (form.querySelector("[data-private]")?.checked) payload.private = true;
     const send = () => api(`/api/staging/${encodeURIComponent(item.id)}/import`, { method: "POST", body: JSON.stringify(payload) });
     button.disabled = true;
     try {
@@ -3837,10 +4037,13 @@ els.refreshLibrary.addEventListener("click", async () => {
 // the "Add" tab (IRC search) is hidden but the Staging tab — for editing
 // metadata on files dropped into the staging folder manually — stays usable.
 let HAS_IRC = false;
+let HAS_SHARED = false; // several copies on this server, see shared.py
 async function loadIrcStatus() {
   try {
     const features = await api("/api/features");
     HAS_IRC = !!features.irc;
+    HAS_SHARED = !!features.shared;
+    els.segShared.classList.toggle("hidden", !HAS_SHARED);
     // Inside the Android app the sign-in belongs to the app's own settings.
     const inShell = !document.querySelector("#app-settings").classList.contains("hidden");
     document.querySelector("#account-actions").classList.toggle("hidden", !features.signed_in || inShell);

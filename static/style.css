@@ -378,3 +378,18 @@ body.journal-open{overflow:hidden}
 .reader-problem{max-width:420px;padding:24px;text-align:center}
 .reader-problem p{margin:0 0 16px}
 .reader-problem .row{justify-content:center}
+
+/* A test copy: a mark that also shows without color, on e-ink. */
+.test-copy .topbar{border-bottom:8px dashed var(--fg)}
+.test-copy .brand h1{background:var(--fg);color:var(--bg);padding:2px 12px}
+
+.shared-book{align-items:flex-start}
+.shared-cover{flex:0 0 48px;height:72px;border:2px solid var(--fg)}
+.shared-cover img{width:100%;height:100%;object-fit:cover;display:block}
+.shared-have{flex:0 0 auto;max-width:90px;font-size:13px;font-weight:800;text-align:right}
+#pane-shared p{margin:10px 0}
+#shared-search{width:100%}
+#shared-search{margin-bottom:8px}
+/* Four tabs, numbers in two of them, and Close have to fit a phone. */
+@media(max-width:640px){#download-modal .modal-head{gap:8px;flex-wrap:wrap;justify-content:flex-end}#download-modal .modal-head .segmented{order:1;flex:1 0 100%}#download-modal .modal-head .segmented button{flex:1 1 auto;padding:10px 4px;font-size:13px}#download-modal .modal-head button{padding:10px 8px;font-size:14px}}
+#pane-club p{margin:0 0 10px}

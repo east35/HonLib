@@ -1,21 +1,19 @@
-"""Book club: two HonLib instances on one box reading the same books together.
+"""Book club: HonLib instances on one box reading the same books together.
 
 Each instance runs in its own container with its own library. They meet in one
 shared folder (EBOOK_LIB_CLUB_DIR), which lives on the server only and is never
 synced to a reader:
 
-    progress/<member>.json   one member's position in their club books, and
-                             which other books they own (to flag duplicates)
-    inbox/<member>/*.epub    a club book on its way into that member's library
+    books/<club_id>.epub     every club book, for the others to join with
+    progress/<member>.json   one member's position in the club books they joined
     journals/<member>.json   that member's passages from club-tagged books
 
-Every file has a single writer (its member, or the member sending a book), and
-every write is an atomic replace, so the two containers never need to lock
-anything.
+Every write is an atomic replace, so the containers never need to lock anything.
 
 A club is a series made of club-tagged books, or one club book with no series.
-A book is club-tagged when its OPF carries <meta name="honlib:club">, written
-at import time; both members then hold a byte-identical copy.
+A book is club-tagged when its OPF carries <meta name="honlib:club">. Marking a
+book tags it and offers it to the others. Joining tags the copy they have, when
+it is the same text, or gives them this one. Nobody joins without choosing to.
 """
 
 import json
@@ -57,13 +55,13 @@ def _read_json(path):
 
 def shared_folders():
     """The folders this member writes to."""
-    return [CLUB_DIR, CLUB_DIR / "progress", CLUB_DIR / "journals", CLUB_DIR / "inbox", CLUB_DIR / "inbox" / MEMBER]
+    return [CLUB_DIR, CLUB_DIR / "progress", CLUB_DIR / "journals", CLUB_DIR / "books"]
 
 
 def _shared_folder(path):
     """Make a folder that every member can write to. The members' containers
-    may run as different users, and each has to be able to clear its own inbox,
-    whoever put the books there."""
+    may run as different users, and each has to be able to clear a book away,
+    whoever put it there."""
     missing = []
     while path != CLUB_DIR.parent:
         missing.append(path)
@@ -177,62 +175,65 @@ def journal_state(books, own):
     }
 
 
-# ---- Sharing books ---------------------------------------------------------
+# ---- Club books ------------------------------------------------------------
 
-def share_book(path):
-    """Drop a copy of a club book into every partner's inbox. Returns who got it."""
-    path = Path(path)
-    club_id = library.read_club_id(path)
-    if not enabled() or not club_id:
-        return []
-    sent = []
-    for member in partners():
-        dest = CLUB_DIR / "inbox" / member / f"{club_id}.epub"
-        _shared_folder(dest.parent)
-        tmp = dest.with_name(f".{dest.name}.{uuid.uuid4().hex[:8]}.tmp")
-        shutil.copyfile(path, tmp)
-        os.replace(tmp, dest)
-        sent.append(member)
-    return sent
+def _books_folder():
+    return CLUB_DIR / "books"
 
 
-def inbox_waiting():
-    if not enabled():
-        return []
+def _put(src, dest):
+    _shared_folder(dest.parent)
+    tmp = dest.with_name(f".{dest.name}.{uuid.uuid4().hex[:8]}.tmp")
     try:
-        return sorted(p for p in (CLUB_DIR / "inbox" / MEMBER).glob("*.epub") if p.is_file())
-    except OSError:
-        return []
-
-
-def collect_inbox(books, destination_for):
-    """Move books waiting in this member's inbox into the library.
-
-    `books` is the current library scan; a book whose club tag is already
-    there is a repeat delivery and is dropped. `destination_for(path)` names the
-    library file for it, exactly as a staging import would.
-    """
-    waiting = inbox_waiting()
-    if not waiting:
-        return 0
-    have = {b.get("club_id") for b in books if b.get("club_id")}
-    moved = 0
-    for path in waiting:
-        club_id = library.read_club_id(path)
-        if not club_id or club_id in have or not library.is_valid_epub(path):
-            path.unlink(missing_ok=True)
-            continue
-        dest = destination_for(path)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        # The library is synced to the reader, so the file must appear there
-        # whole: copy under a name the scan and the reader ignore, then rename.
-        tmp = dest.with_name(f".{dest.name}.part")
-        shutil.copyfile(path, tmp)
+        shutil.copyfile(src, tmp)
         os.replace(tmp, dest)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _take_deliveries():
+    """A copy from before books were offered puts them in an inbox."""
+    for path in (CLUB_DIR / "inbox" / MEMBER).glob("*.epub"):
+        club_id = library.read_club_id(path)
+        if club_id and not (_books_folder() / f"{club_id}.epub").exists():
+            _put(path, _books_folder() / f"{club_id}.epub")
         path.unlink(missing_ok=True)
-        have.add(club_id)
-        moved += 1
-    return moved
+
+
+def _keep_books(entries, path_of):
+    """See to it that each club book is there for others to join with, also
+    those who come later, and that a book nobody has any more is not."""
+    folder = _books_folder()
+    for club_id in entries:
+        if not (folder / f"{club_id}.epub").exists():
+            _put(path_of[club_id], folder / f"{club_id}.epub")
+    in_use = set().union(*(_member_progress(m) for m in members()))
+    for path in folder.glob("*.epub"):
+        if path.stem not in in_use:
+            path.unlink(missing_ok=True)
+
+
+def book_file(club_id):
+    """The file to join a club with, or None."""
+    if not enabled() or not library._CLUB_ID.match(str(club_id)):
+        return None
+    path = _books_folder() / f"{club_id}.epub"
+    return path if path.is_file() and not path.is_symlink() else None
+
+
+def offers(books):
+    """The club books others are reading that this member hasn't joined."""
+    joined = {b["club_id"] for b in books if b.get("club_id")}
+    found = {}
+    for member in partners():
+        for club_id, entry in _member_progress(member).items():
+            if club_id not in joined and book_file(club_id):
+                offer = found.setdefault(club_id, {
+                    "club_id": club_id, "title": entry.get("title"), "author": entry.get("author"),
+                    "series": entry.get("series"), "series_index": entry.get("series_index"),
+                    "has_cover": bool(entry.get("has_cover")), "readers": []})
+                offer["readers"].append(display_name(member))
+    return sorted(found.values(), key=lambda o: (str(o["series"] or o["title"]).casefold(), _order(o["series_index"])))
 
 
 # ---- Progress --------------------------------------------------------------
@@ -243,8 +244,10 @@ def _entry_for(book, path, saved):
     index = library.position_chapter(path, saved.get("cfi"), percent) if saved else None
     return {
         "title": book.get("title"),
+        "author": library.author_name(book.get("author")),
         "series": book.get("series"),
         "series_index": book.get("series_index"),
+        "has_cover": bool(book.get("has_cover")),
         "percent": percent,
         "cfi": saved.get("cfi"),
         "chapter": index,
@@ -258,7 +261,8 @@ def publish_progress(books, saved_progress, resolve_path):
     """Rewrite this member's progress file from the library and progress.json."""
     if not enabled():
         return None
-    entries = {}
+    _take_deliveries()
+    entries, path_of = {}, {}
     for book in books:
         if not book.get("club_id"):
             continue
@@ -266,23 +270,12 @@ def publish_progress(books, saved_progress, resolve_path):
             path = resolve_path(book)
         except (OSError, ValueError):
             continue
+        path_of[book["club_id"]] = path
         entries[book["club_id"]] = _entry_for(book, path, saved_progress.get(book["id"]) or {})
-    # Identity keys of the rest of the library, so a partner can tell before
-    # sharing a book that this member already owns a copy of their own.
-    own = sorted({b["key"] for b in books if not b.get("club_id") and b.get("key")})
-    data = {"member": MEMBER, "updated": _now(), "books": entries, "library_keys": own}
+    data = {"member": MEMBER, "updated": _now(), "books": entries}
     _write_json(CLUB_DIR / "progress" / f"{MEMBER}.json", data)
+    _keep_books(entries, path_of)
     return data
-
-
-def partners_owning(key):
-    """Partners whose library already holds their own copy of this book."""
-    owners = []
-    for member in partners():
-        data = _read_json(CLUB_DIR / "progress" / f"{member}.json") or {}
-        if key in (data.get("library_keys") or []):
-            owners.append(member)
-    return owners
 
 
 def _member_progress(member):

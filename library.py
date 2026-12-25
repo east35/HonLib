@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import mimetypes
+import os
 import posixpath
 import re
 import shutil
@@ -364,6 +365,25 @@ def is_valid_epub(path):
         return False
 
 
+_file_hashes = {}  # path -> ((size, mtime_ns), sha256)
+
+
+def _file_facts(path):
+    """Size and contents hash of a book's file. A device that keeps its own
+    copies tells by them what is new, what was only renamed and whether a
+    download arrived whole. Read again only when the file changed."""
+    try:
+        st = path.stat()
+        stamp = (st.st_size, st.st_mtime_ns)
+        known = _file_hashes.get(str(path))
+        if not known or known[0] != stamp:
+            with path.open("rb") as f:
+                known = _file_hashes[str(path)] = (stamp, hashlib.file_digest(f, "sha256").hexdigest())
+        return {"size": st.st_size, "sha256": known[1]}
+    except OSError:
+        return {}
+
+
 def _scan_library_uncached(root):
     root = Path(root).resolve()
     if not root.is_dir():
@@ -379,6 +399,7 @@ def _scan_library_uncached(root):
         books.append({
             "id": book_id,
             "key": book_key_for(meta),
+            **_file_facts(path),
             "path": rel,
             "filename": path.name,
             # Staging makes its final metadata/cover edit immediately before
@@ -667,7 +688,40 @@ def write_club_id(path, club_id):
         close = closes[0]
         tag = f'<{close.group(1).decode()}meta name="{CLUB_META}" content="{club_id}"/>'.encode()
         return {opf_name: data[:close.start()] + tag + data[close.start():]}
+    _retag(path, transform)
+
+
+def remove_club_id(path):
+    def transform(src):
+        opf_name = _opf_path(src)
+        return {opf_name: _CLUB_META_TAG.sub(b"", src.read(opf_name))}
+    _retag(path, transform)
+
+
+def _retag(path, transform):
+    """It isn't a new book afterwards, so it keeps its date. The microsecond
+    tells what is remembered about the file by its date that it did change."""
+    before = Path(path).stat()
     _rewrite_epub(path, transform)
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns + 1000))
+
+
+def same_text(a, b):
+    """Whether two files hold the same pages in the same order, so that a place
+    or a highlight in one means the same in the other. Their details, covers and
+    club tags may differ."""
+    def pages(path):
+        with zipfile.ZipFile(path) as zf:
+            opf_name, root = _opf_root(zf)
+            base = posixpath.dirname(opf_name)
+            items = {i.get("id"): i.get("href") for i in root.iter() if _local(i.tag) == "item"}
+            return [hashlib.sha256(zf.read(_strip_href(base, items[ref.get("idref")]))).digest()
+                    for ref in root.iter() if _local(ref.tag) == "itemref"]
+    try:
+        mine = pages(a)
+        return bool(mine) and mine == pages(b)
+    except Exception:
+        return False
 
 
 def _strip_href(base_dir, href):

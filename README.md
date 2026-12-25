@@ -251,7 +251,8 @@ every change. The most common ones:
 | `EBOOK_LIB_CROSSPOINT_SYNC_USERNAME` | _(empty)_ | XTEINK sync username; enable with a separate sync password |
 | `EBOOK_LIB_CROSSPOINT_SYNC_PASSWORD` | _(empty)_ | XTEINK sync password; never reuse your HonLib login password |
 | `EBOOK_LIB_CLUB_DIR`      | _(empty)_        | Shared book club folder on the host; see below   |
-| `EBOOK_LIB_MEMBER`        | _(empty)_        | This instance's book club name, e.g. `alex`      |
+| `EBOOK_LIB_MEMBER`        | _(empty)_        | This instance's name for the book club and Shared, e.g. `alex` |
+| `EBOOK_LIB_SHARED_DIR`    | _(empty)_        | Folder on the host where instances show each other their books; see below |
 | `PUID`, `PGID`            | `1000`           | User and group on the host that HonLib runs as   |
 
 HonLib needs to write to the books folder to import and delete. Set `PUID` and
@@ -311,37 +312,67 @@ trusted local network.
 
 ### Book club
 
-Two HonLib instances on the same server can read books together. Tick
-**Book club** when importing from staging: once your title, series and cover
-edits are applied, the book is tagged and the identical file is also added to
-the other person's library. A book already on your shelf can join the same way
-from its book menu (**Add to book club**). If the other person already owns
-their own copy, sharing is flagged and stopped rather than leaving them with
-two. Club books get a **Club** badge, and their book
-menu shows where each of you is, by chapter. When one of you gets two or more
-chapters ahead, a banner at the top of the library nudges you both back
-together. A partner who is ahead is shown by distance, never by chapter title,
-so nothing is spoiled.
+HonLib instances on the same server can read books together. Choose **Read
+with** in a book's options, or tick **Book club** when importing. The others
+get a notice in their library the next time they open it, and can **Join** or
+say **Not now**. Either way the book stays in the **Club** tab of **Add books**
+until they join, and nothing arrives on their shelves before that.
 
-To enable it, give both copies the same folder and their own name, each in its
+Someone who already has the book joins with their own copy: it stays where it
+is, with its place and highlights. If theirs is a different edition the places
+wouldn't match, so they are told to delete it first. Adding a club book from
+**Shared** gives you the book without joining.
+
+**Leave Book Club**, in the book's options, stops the sharing both ways. The
+book stays with its place and highlights, and can be joined again from the
+**Club** tab. If nobody else had joined, the others are no longer asked.
+
+Club books get a **Club** badge, and their book menu shows where each of you
+is, by chapter. When one of you gets two or more chapters ahead, a banner at the
+top of the library nudges you back together. A partner who is ahead is shown by
+distance, never by chapter title, so nothing is spoiled.
+
+To enable it, give each copy the same folder and their own name, each in its
 own `.env`:
 
 ```sh
 EBOOK_LIB_CLUB_DIR=/srv/honlib-club   # a folder on the server
-EBOOK_LIB_MEMBER=alex                 # the other copy uses its own name
+EBOOK_LIB_MEMBER=alex                 # each copy its own name
 ```
 
-That folder holds only small JSON files and books in transit to the other
-library. Keep it outside every library folder, so nothing in it is synced to a
-reader. The two copies may run as different users, so every user on that server
+That folder holds small JSON files and one file of each club book, for others to
+join with. Keep it outside every library folder, so nothing in it is synced to a
+reader. The copies may run as different users, so every user on that server
 can write to it. A series of club books is one club; a club book with no series
 is a club on its own.
 
 Each club book also has a **Club Journal**, opened from its menu or with the
-other journals. It shows both readers' highlights, notes and tags from that
-book, and the other person's highlights are marked in the pages too. Everything
+other journals. It shows every reader's highlights, notes and tags from that
+book, and the others' highlights are marked in the pages too. Everything
 you highlight in a club book is shared this way, including highlights made
 before the book joined the club. Only the person who made one can change it.
+
+### Shared
+
+Several copies of HonLib on one server can show each other their books. **Add
+books** then has a **Shared** tab with every book on the server that you don't
+have yet, each once, and who requested it. **Add** puts a book on your own shelves. From then on it is
+yours: it stays when the other person deletes theirs, and places, highlights
+and journals are never shared this way.
+
+```sh
+EBOOK_LIB_SHARED_DIR=/srv/honlib-shared   # the same folder for every copy
+EBOOK_LIB_MEMBER=alex                     # each copy its own name
+```
+
+Nothing is shown to anyone until you choose **Turn on Shared** in that tab, and
+whoever hasn't turned it on doesn't see the others' books either. **Keep
+private**, in a book's options and when importing one, hides a book or a whole
+series. It doesn't take a book back from someone who already added it.
+
+Each copy writes only its own part of that folder and reads the others'. On
+btrfs or XFS, with the library on the same filesystem, the files in it take no
+extra space. Keep the folder outside every library.
 
 ## Optional modules
 

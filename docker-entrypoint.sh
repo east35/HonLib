@@ -20,7 +20,8 @@ if [ -d "${EBOOK_LIB_CLUB_DIR:-}" ]; then
 fi
 
 for dir in "${EBOOK_LIB_CONFIG_DIR:-}" "${EBOOK_LIB_JOURNAL_DIR:-}" "${EBOOK_LIB_STAGING:-}" \
-           "${EBOOK_LIB_FOLDER:-}" "${EBOOK_LIB_CLUB_DIR:-}"; do
+           "${EBOOK_LIB_FOLDER:-}" "${EBOOK_LIB_CLUB_DIR:-}" \
+           "${EBOOK_LIB_SHARED_DIR:+$EBOOK_LIB_SHARED_DIR/${EBOOK_LIB_MEMBER:-}}"; do
   [ -n "$dir" ] && [ -d "$dir" ] || continue
   # -xdev and -h: never follow a link or another mount out of the folder.
   find "$dir" -xdev -uid 0 -exec chown -h "$PUID:$PGID" {} + 2>/dev/null || true
