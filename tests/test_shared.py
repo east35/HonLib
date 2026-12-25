@@ -79,14 +79,21 @@ class SharedTests(unittest.TestCase):
             before = self.seen_by("kim")["One"]["id"]
             with self.as_("alex") as c, patch.object(club, "MEMBER", "alex"):
                 [book] = c.get("/api/library").json["books"]
-                self.assertEqual(c.post(f"/api/book/{book['id']}/club", json={}).json["shared_with"], ["Sam"])
+                self.assertEqual(c.post(f"/api/book/{book['id']}/club", json={}).json["asked"], ["Sam"])
             self.assertNotEqual(self.seen_by("kim")["One"]["id"], before)
-            with self.as_("sam"), patch.object(club, "MEMBER", "sam"):
-                self.assertTrue(app._club_collect())
+            # Adding it from Shared is getting the book, not joining the club.
+            self.add("sam", "One")
+            with self.as_("sam") as c, patch.object(club, "MEMBER", "sam"):
+                mine = next(b for b in c.get("/api/library").json["books"] if b["title"] == "One")
+                self.assertIsNone(mine["club_id"])
+                [offer] = c.get("/api/club").json["offers"]
+                self.assertTrue(offer["have"])
+                self.assertEqual(c.post(f"/api/club/{offer['club_id']}/join", json={}).status_code, 200)
+                mine = next(b for b in c.get("/api/library").json["books"] if b["title"] == "One")
+                self.assertEqual(mine["club_id"], offer["club_id"])
             seen = self.seen_by("kim")
         self.assertEqual(seen["One"]["requested_by"], ["Alex", "Sam"])
         self.assertEqual(len(seen), 2)
-        self.assertNotIn("One", self.seen_by("sam"))
 
     def test_adding_puts_the_same_file_on_the_shelves_and_keeps_the_first_name_first(self):
         self.on()

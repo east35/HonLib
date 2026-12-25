@@ -390,5 +390,6 @@ body.journal-open{overflow:hidden}
 #pane-shared p{margin:10px 0}
 #shared-search{width:100%}
 #shared-search{margin-bottom:8px}
-/* Three tabs, a number in one of them, and Close have to fit a phone. */
-@media(max-width:640px){#download-modal .modal-head{gap:8px}#download-modal .modal-head button{padding:10px 8px;font-size:14px}}
+/* Four tabs, numbers in two of them, and Close have to fit a phone. */
+@media(max-width:640px){#download-modal .modal-head{gap:8px;flex-wrap:wrap;justify-content:flex-end}#download-modal .modal-head .segmented{order:1;flex:1 0 100%}#download-modal .modal-head .segmented button{flex:1 1 auto;padding:10px 4px;font-size:13px}#download-modal .modal-head button{padding:10px 8px;font-size:14px}}
+#pane-club p{margin:0 0 10px}

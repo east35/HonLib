@@ -216,6 +216,8 @@ def add(sha, destination_for):
         with tmp.open("rb") as f:
             if hashlib.file_digest(f, "sha256").hexdigest() != sha:
                 raise ValueError("This book's file is damaged")
+        if library.read_club_id(tmp):
+            library.remove_club_id(tmp)  # adding a book is not joining its club
         os.replace(tmp, dest)
     finally:
         tmp.unlink(missing_ok=True)

@@ -50,6 +50,22 @@ shared.publish(library.scan_library('$TMP/sam'), {'on': True, 'books': [], 'seri
   export EBOOK_LIB_MEMBER=alex
 fi
 
+# The club needs a second member, who reads two books: one we have too.
+if [ -n "${HONLIB_TEST_CLUB:-}" ]; then
+  mkdir -p "$TMP/sam"
+  cp "$TMP/books/split-chapter-test.epub" "$TMP/sam/Same.epub"
+  "$PYTHON" "$ROOT/tests/fixtures/make_split_chapter_epub.py" "$TMP/sam/Other.epub" \
+    --title "Sam's Pick" --author "Bea Writer" --identifier "urn:test:pick"
+  export EBOOK_LIB_CLUB_DIR="$TMP/club"
+  PYTHONPATH="$ROOT" EBOOK_LIB_MEMBER=sam "$PYTHON" -c "
+import club, library
+for name in ('Same', 'Other'):
+    library.write_club_id('$TMP/sam/%s.epub' % name, club.new_club_id())
+club.publish_progress(library.scan_library('$TMP/sam'), {}, lambda b: library.resolve_book_path('$TMP/sam', b['path']))
+"
+  export EBOOK_LIB_MEMBER=alex
+fi
+
 PYTHONPATH="$ROOT" \
 EBOOK_LIB_CROSSPOINT_SYNC_USERNAME="reader" \
 EBOOK_LIB_CROSSPOINT_SYNC_PASSWORD="test-only" \

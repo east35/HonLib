@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import mimetypes
+import os
 import posixpath
 import re
 import shutil
@@ -677,6 +678,7 @@ def write_club_id(path, club_id):
     """
     if not _CLUB_ID.match(str(club_id or "")):
         raise ValueError("invalid club id")
+    before = Path(path).stat()
 
     def transform(src):
         opf_name = _opf_path(src)
@@ -688,6 +690,34 @@ def write_club_id(path, club_id):
         tag = f'<{close.group(1).decode()}meta name="{CLUB_META}" content="{club_id}"/>'.encode()
         return {opf_name: data[:close.start()] + tag + data[close.start():]}
     _rewrite_epub(path, transform)
+    # It isn't a new book now. The microsecond tells what is remembered about
+    # the file by its date that it did change.
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns + 1000))
+
+
+def remove_club_id(path):
+    def transform(src):
+        opf_name = _opf_path(src)
+        return {opf_name: _CLUB_META_TAG.sub(b"", src.read(opf_name))}
+    _rewrite_epub(path, transform)
+
+
+def same_text(a, b):
+    """Whether two files hold the same pages in the same order, so that a place
+    or a highlight in one means the same in the other. Their details, covers and
+    club tags may differ."""
+    def pages(path):
+        with zipfile.ZipFile(path) as zf:
+            opf_name, root = _opf_root(zf)
+            base = posixpath.dirname(opf_name)
+            items = {i.get("id"): i.get("href") for i in root.iter() if _local(i.tag) == "item"}
+            return [hashlib.sha256(zf.read(_strip_href(base, items[ref.get("idref")]))).digest()
+                    for ref in root.iter() if _local(ref.tag) == "itemref"]
+    try:
+        mine = pages(a)
+        return bool(mine) and mine == pages(b)
+    except Exception:
+        return False
 
 
 def _strip_href(base_dir, href):

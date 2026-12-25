@@ -61,6 +61,7 @@
 
   <div id="club-reminder" class="app-update club-reminder hidden" role="status">
     <span id="club-reminder-message"></span>
+    <button id="club-reminder-join" class="btn hidden" type="button">Join</button>
     <button id="club-reminder-dismiss" class="btn" type="button">Dismiss</button>
   </div>
 
@@ -151,7 +152,6 @@
         <button type="button" id="book-action-private" class="btn hidden"></button>
         <button type="button" id="book-action-private-series" class="btn hidden"></button>
         <button type="button" id="book-action-club" class="btn hidden"></button>
-        <button type="button" id="book-action-club-again" class="btn hidden"></button>
         <div id="book-club-panel" class="book-club-panel hidden"></div>
         <button type="button" id="book-action-delete" class="btn primary">Delete book</button>
       </div>
@@ -165,6 +165,7 @@
           <button type="button" id="seg-add" class="active" role="tab" aria-selected="true" aria-controls="pane-add">Add</button>
           <button type="button" id="seg-staging" role="tab" aria-selected="false" aria-controls="pane-staging">Staging</button>
           <button type="button" id="seg-shared" class="hidden" role="tab" aria-selected="false" aria-controls="pane-shared">Shared</button>
+          <button type="button" id="seg-club" class="hidden" role="tab" aria-selected="false" aria-controls="pane-club">Club</button>
         </div>
         <button class="btn ghost" data-close-modal>Close</button>
       </div>
@@ -192,6 +193,10 @@
         </div>
         <div id="pane-staging" class="hidden" role="tabpanel" aria-labelledby="seg-staging">
           <div id="staging-results" class="results"></div>
+        </div>
+        <div id="pane-club" class="hidden" role="tabpanel" aria-labelledby="seg-club">
+          <p id="club-empty"></p>
+          <div id="club-offers"></div>
         </div>
         <div id="pane-shared" class="hidden" role="tabpanel" aria-labelledby="seg-shared">
           <div id="shared-off" class="hidden">
