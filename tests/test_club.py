@@ -396,6 +396,28 @@ class ExistingBookTests(ClubTestCase):
             self.join()
             self.assertEqual(self.library_book("sam")["club_id"], after["club_id"])
 
+    def test_marking_a_book_others_already_read_joins_them(self):
+        self.both_own()
+        with self.as_member("sam"):
+            hers = self.library_book("sam")
+            self.join()
+            club_id = self.library_book("sam")["club_id"]
+            self.client.post(f"/api/book/{hers['id']}/club/leave", json={})
+            self.client.post(f"/api/book/{hers['id']}/club", json={})
+            self.assertEqual(self.library_book("sam")["club_id"], club_id)
+            self.client.post(f"/api/book/{hers['id']}/delete", json={})
+            self.stage("sam", title="Saga One")
+            self.assertEqual(self.import_staged("download.epub", book_club=True).status_code, 200)
+            self.assertEqual(self.library_book("sam")["club_id"], club_id)
+        self.assertEqual(len(list((self.club_dir / "books").iterdir())), 1)
+
+    def test_a_different_edition_starts_a_club_of_its_own(self):
+        rewrite_page(self.both_own())
+        with self.as_member("sam"):
+            [offer] = self.client.get("/api/club").get_json()["offers"]
+            self.client.post(f"/api/book/{self.library_book('sam')['id']}/club", json={})
+            self.assertNotEqual(self.library_book("sam")["club_id"], offer["club_id"])
+
     def test_leaving_before_anyone_joined_takes_the_request_back(self):
         self.both_own()
         with self.as_member("alex"):

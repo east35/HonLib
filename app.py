@@ -1235,7 +1235,7 @@ def import_staged_book(staging_id):
             library.replace_book_cover(src, covers.fetch(data.get("cover_url"))[0])
         if book_club:
             # Last edit to the file: from here on its pages stay as they are.
-            library.write_club_id(src, library.read_club_id(src) or club.new_club_id())
+            library.write_club_id(src, library.read_club_id(src) or _club_reading(src) or club.new_club_id())
         if data.get("private") is True and shared.enabled():
             # Before it is on the shelves, so the others never get to see it.
             key = library.book_key_for(library.read_book_metadata(src))
@@ -1517,6 +1517,17 @@ def _club_copies(path, books):
     return [b for b in books if not b.get("club_id") and (b.get("key") == key or (name(meta)[0] and name(b) == name(meta)))]
 
 
+def _club_reading(path):
+    """The club others already read this book in, so that there is only one."""
+    books = library.scan_library(current_library_folder(), use_cache=True)
+    this = [{**library.read_book_metadata(path), "key": library.book_key_for(library.read_book_metadata(path)), "club_id": None}]
+    for offer in club.offers(books):
+        file = club.book_file(offer["club_id"])
+        if file and _club_copies(file, this) and library.same_text(path, file):
+            return offer["club_id"]
+    return None
+
+
 def _club_later():
     """The clubs this reader said "Not now" to. They stay in the Club tab."""
     try:
@@ -1672,7 +1683,7 @@ def add_book_to_club(book_id):
         if not book.get("club_id"):
             # Only the OPF changes: the spine, and so every saved position and
             # passage in this book, stays valid.
-            library.write_club_id(path, club.new_club_id())
+            library.write_club_id(path, _club_reading(path) or club.new_club_id())
     except Exception as e:
         return jsonify({"ok": False, "error": _write_problem(e) or str(e)}), 500
     books = library.refresh_library(current_library_folder())
