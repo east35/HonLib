@@ -91,6 +91,7 @@ for (const [name, engine] of engines({ chromium, webkit })) {
       await context.unrouteAll({ behavior: "ignoreErrors" });
       await context.close();
     }
+    assert.deepEqual(failed, [], `${name}: the device that was behind pulled the book back`);
+    console.log(`${name}: a device that was left behind catches up, and never pulls the book back`);
   } finally { await browser.close(); }
-  assert.deepEqual(failed, [], `${name}: the device that was behind pulled the book back`);
 }
