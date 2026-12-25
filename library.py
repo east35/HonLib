@@ -678,7 +678,6 @@ def write_club_id(path, club_id):
     """
     if not _CLUB_ID.match(str(club_id or "")):
         raise ValueError("invalid club id")
-    before = Path(path).stat()
 
     def transform(src):
         opf_name = _opf_path(src)
@@ -689,17 +688,22 @@ def write_club_id(path, club_id):
         close = closes[0]
         tag = f'<{close.group(1).decode()}meta name="{CLUB_META}" content="{club_id}"/>'.encode()
         return {opf_name: data[:close.start()] + tag + data[close.start():]}
-    _rewrite_epub(path, transform)
-    # It isn't a new book now. The microsecond tells what is remembered about
-    # the file by its date that it did change.
-    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns + 1000))
+    _retag(path, transform)
 
 
 def remove_club_id(path):
     def transform(src):
         opf_name = _opf_path(src)
         return {opf_name: _CLUB_META_TAG.sub(b"", src.read(opf_name))}
+    _retag(path, transform)
+
+
+def _retag(path, transform):
+    """It isn't a new book afterwards, so it keeps its date. The microsecond
+    tells what is remembered about the file by its date that it did change."""
+    before = Path(path).stat()
     _rewrite_epub(path, transform)
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns + 1000))
 
 
 def same_text(a, b):

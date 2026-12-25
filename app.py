@@ -1531,8 +1531,40 @@ def club_not_now(club_id):
         return jsonify({"ok": False, "error": "JSON request required"}), 415
     if club.book_file(club_id) is None:
         abort(404)
+    _no_notice(club_id)
+    return jsonify({"ok": True})
+
+
+def _no_notice(club_id):
     with _club_progress_lock:
         shared._write_json(CONFIG_DIR / "club-later.json", sorted(_club_later() | {club_id}))
+
+
+@app.route("/api/book/<book_id>/club/leave", methods=["POST"])
+def leave_club(book_id):
+    """Stop reading a book along. The book stays, with its place and
+    highlights; the others no longer see those, nor this reader theirs."""
+    if not request.is_json:
+        return jsonify({"ok": False, "error": "JSON request required"}), 415
+    if not club.enabled():
+        abort(404)
+    try:
+        path, book = _book_path_by_id(book_id)
+    except (FileNotFoundError, ValueError):
+        return jsonify({"ok": False, "error": "Book not found"}), 404
+    if book.get("club_id"):
+        try:
+            _no_notice(book["club_id"])  # it can be joined again, from the tab
+            library.remove_club_id(path)
+        except Exception as e:
+            return jsonify({"ok": False, "error": _write_problem(e) or str(e)}), 500
+    books = library.refresh_library(current_library_folder())
+    _club_publish(books)
+    _shared_publish(books)
+    try:
+        _club_journal_state()  # takes this reader's highlights back at once
+    except OSError as e:
+        app.logger.warning("book club: could not take highlights back yet: %s", e)
     return jsonify({"ok": True})
 
 

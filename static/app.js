@@ -1257,7 +1257,9 @@ function renderClubPanel(book) {
   const shared = store.clubJournalForBook({ ...book, club_id: clubId });
   panel.innerHTML = `<div class="club-head">Book club<span>${escapeHtml(club.name)}</span></div>${rows}` +
     (shared ? '<button type="button" class="btn" data-open-club-journal>Open Club Journal</button>' : "") +
-    (nudge ? `<div class="club-nudge">${escapeHtml(nudge.text)}</div>` : "");
+    (nudge ? `<div class="club-nudge">${escapeHtml(nudge.text)}</div>` : "") +
+    '<button type="button" class="btn" data-leave-club>Leave Book Club</button>';
+  panel.querySelector("[data-leave-club]").addEventListener("click", (e) => leaveClub(book, club, clubId, e.currentTarget));
   panel.querySelector("[data-open-club-journal]")?.addEventListener("click", () => {
     closeBookActions();
     openJournal(shared.id);
@@ -1330,6 +1332,25 @@ async function joinClub(offer, button) {
     alert("Couldn't join: " + e.message);
   }
   button.disabled = false;
+}
+async function leaveClub(book, club, clubId, button) {
+  const others = clubPartners().filter((m) => club.members[m.id]?.books[clubId]).map((m) => m.name);
+  const what = others.length
+    ? `The book, your place and your highlights stay. ${clubReaderNames.format(others)} will no longer see your place and highlights in it, and you won't see theirs. You can join again in the Club tab.`
+    : "The book, your place and your highlights stay. Nobody has joined yet, so the others are no longer asked.";
+  if (!confirm(`Leave the book club for “${book.title}”?\n\n${what}`)) return;
+  button.disabled = true;
+  try {
+    await api(`/api/book/${encodeURIComponent(book.id)}/club/leave`, { method: "POST", body: "{}" });
+    await loadClub();
+    setLibraryData(await api("/api/library"));
+    await store.sync();
+    renderSections();
+    if (bookActionsBook) { renderClubPanel(bookActionsBook); renderClubAction(bookActionsBook); }
+  } catch (e) {
+    alert("Couldn't leave: " + e.message);
+    button.disabled = false;
+  }
 }
 els.segClub.addEventListener("click", () => { setAddTab("club"); loadClub(); });
 els.clubOffers.addEventListener("click", (e) => {

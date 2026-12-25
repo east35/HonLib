@@ -377,7 +377,33 @@ class ExistingBookTests(ClubTestCase):
             [saga] = self.client.get("/api/club").get_json()["clubs"]
             self.assertEqual(app._club_journal_state()["own"], {mark["id"]: after["club_id"]})
             self.assertEqual([p["id"] for p in store.all("passages")], [mark["id"]])
-        self.assertEqual(saga["members"]["sam"]["books"][after["club_id"]]["cfi"], CFI_TWO)
+            self.assertEqual(saga["members"]["sam"]["books"][after["club_id"]]["cfi"], CFI_TWO)
+
+            # Leaving stops the sharing and takes nothing from the reader.
+            state = self.dirs["sam"]["progress"].read_text()
+            self.assertEqual(self.client.post(f"/api/book/{after['id']}/club/leave", json={}).status_code, 200)
+            left = self.library_book("sam")
+            self.assertEqual((left["id"], left["club_id"], left["added_at"]), (before["id"], None, before["added_at"]))
+            self.assertEqual({k: json.loads(self.dirs["sam"]["progress"].read_text())[k] for k in ("books", "bookmarks")},
+                             {k: json.loads(state)[k] for k in ("books", "bookmarks")})
+            self.assertEqual([p["id"] for p in store.all("passages")], [mark["id"]])
+            with zipfile.ZipFile(path) as zf:
+                self.assertEqual({n: zf.read(n) for n in zf.namelist() if not n.endswith(".opf")}, pages)
+            self.assertEqual(json.loads((self.club_dir / "journals" / "sam.json").read_text()), {})
+            self.assertEqual(json.loads((self.club_dir / "progress" / "sam.json").read_text())["books"], {})
+            [again] = self.client.get("/api/club").get_json()["offers"]
+            self.assertTrue(again["later"], "leaving must not bring the notice back")
+            self.join()
+            self.assertEqual(self.library_book("sam")["club_id"], after["club_id"])
+
+    def test_leaving_before_anyone_joined_takes_the_request_back(self):
+        self.both_own()
+        with self.as_member("alex"):
+            self.client.post(f"/api/book/{self.library_book('alex')['id']}/club/leave", json={})
+            self.assertIsNone(self.library_book("alex")["club_id"])
+        with self.as_member("sam"):
+            self.assertEqual(self.client.get("/api/club").get_json()["offers"], [])
+        self.assertEqual(list((self.club_dir / "books").iterdir()), [])
 
     def test_a_different_edition_does_not_join_and_stays_untouched(self):
         path = self.both_own()

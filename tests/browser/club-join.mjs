@@ -57,6 +57,16 @@ for (const [name, engine] of engines({ chromium, webkit })) {
     assert.equal(progress.books[mine.id].cfi, "epubcfi(/6/4!/4/2)");
     await page.locator("#download-modal [data-close-modal]").click();
     await page.locator("#library .club-badge").nth(1).waitFor();
+
+    // Leaving keeps the book and its place, and asks for nothing again.
+    await page.locator(`#library .series-card[title="${mine.title}"]`).first().click();
+    await page.getByRole("button", { name: "Leave Book Club" }).click();
+    await page.getByRole("button", { name: "Read with Sam" }).waitFor();
+    if (process.env.HONLIB_SHOTS) await page.screenshot({ path: `${process.env.HONLIB_SHOTS}/club-left-${name}.png` });
+    assert.match(asked[1], /Sam will no longer see your place and highlights/);
+    assert.equal(await page.evaluate((id) => fetch("/api/progress").then((r) => r.json()).then((p) => p.books[id].cfi), mine.id), "epubcfi(/6/4!/4/2)");
+    assert.equal(await banner.isVisible(), false);
+    assert.equal(await page.locator("#club-offers .shared-book").count(), 1);
     assert.deepEqual(errors, []);
     console.log(`${name}: asked, put off, joined with a new book and with our own`);
   } finally {

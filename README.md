@@ -323,6 +323,10 @@ is, with its place and highlights. If theirs is a different edition the places
 wouldn't match, so they are told to delete it first. Adding a club book from
 **Shared** gives you the book without joining.
 
+**Leave Book Club**, in the book's options, stops the sharing both ways. The
+book stays with its place and highlights, and can be joined again from the
+**Club** tab. If nobody else had joined, the others are no longer asked.
+
 Club books get a **Club** badge, and their book menu shows where each of you
 is, by chapter. When one of you gets two or more chapters ahead, a banner at the
 top of the library nudges you back together. A partner who is ahead is shown by
