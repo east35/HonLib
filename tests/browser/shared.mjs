@@ -33,8 +33,13 @@ async function runEngine(name, engine) {
     await page.locator("#shared-search").fill("sam second");
     assert.equal(await rows.count(), 1);
     await page.getByRole("button", { name: "Add Sam's Second" }).click();
-    await rows.getByText("In your library").waitFor();
-    assert.equal(await rows.getByText("Requested by Sam · also added by you").count(), 1);
+    await rows.getByText("Added", { exact: true }).waitFor();
+    // Gone the next time, because it is on the shelves.
+    await page.locator("#seg-add").click();
+    await page.locator("#seg-shared").click();
+    await page.locator("#shared-search").fill("");
+    await page.waitForFunction(() => document.querySelectorAll(".shared-book").length === 1);
+    assert.equal(await rows.getByText("Sam's First").count(), 1);
     await page.locator("#download-modal [data-close-modal]").click();
     await page.locator(`#library .series-card[title="Sam's Second"]`).waitFor();
 

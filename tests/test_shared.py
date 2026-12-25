@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import app
+import club
 import library
 import progress
 import shared
@@ -58,9 +59,34 @@ class SharedTests(unittest.TestCase):
         self.on()
         books = self.seen_by("kim")
         self.assertEqual({t: b["requested_by"] for t, b in books.items()}, {"One": ["Alex"], "Two": ["Sam"]})
-        self.assertFalse(any(b["in_library"] for b in books.values()))
-        mine = self.seen_by("alex")["One"]
-        self.assertEqual((mine["requested_by"], mine["in_library"]), (["You"], True))
+
+    def test_what_you_have_is_left_out_however_you_got_it(self):
+        self.on()
+        self.assertEqual(list(self.seen_by("alex")), ["Two"])
+        self.add("kim", "One")
+        self.assertEqual(list(self.seen_by("kim")), ["Two"])
+        with self.as_("alex") as c:
+            [book] = c.get("/api/library").json["books"]
+            c.post(f"/api/book/{book['id']}/private", json={"book": True})
+        self.assertEqual(list(self.seen_by("alex")), ["Two"])
+
+    def test_a_book_that_joins_the_club_is_shared_as_the_club_has_it(self):
+        self.on()
+        with patch.object(club, "CLUB_DIR", self.root / "club"):
+            for who in ("alex", "sam"):
+                with self.as_(who), patch.object(club, "MEMBER", who):
+                    app._club_publish()
+            before = self.seen_by("kim")["One"]["id"]
+            with self.as_("alex") as c, patch.object(club, "MEMBER", "alex"):
+                [book] = c.get("/api/library").json["books"]
+                self.assertEqual(c.post(f"/api/book/{book['id']}/club", json={}).json["shared_with"], ["Sam"])
+            self.assertNotEqual(self.seen_by("kim")["One"]["id"], before)
+            with self.as_("sam"), patch.object(club, "MEMBER", "sam"):
+                self.assertTrue(app._club_collect())
+            seen = self.seen_by("kim")
+        self.assertEqual(seen["One"]["requested_by"], ["Alex", "Sam"])
+        self.assertEqual(len(seen), 2)
+        self.assertNotIn("One", self.seen_by("sam"))
 
     def test_adding_puts_the_same_file_on_the_shelves_and_keeps_the_first_name_first(self):
         self.on()
@@ -69,9 +95,10 @@ class SharedTests(unittest.TestCase):
         [file] = (self.root / "kim" / "books").rglob("*.epub")
         self.assertEqual(file.read_bytes(), (self.root / "alex" / "books" / "One.epub").read_bytes())
         seen = self.seen_by("sam")
-        self.assertEqual(len(seen), 2)
+        self.assertEqual(list(seen), ["One"])
         self.assertEqual(seen["One"]["requested_by"], ["Alex", "Kim"])
-        self.assertEqual(self.add("kim", "One").status_code, 409)
+        with self.as_("kim") as c:
+            self.assertEqual(c.post(f"/api/shared/{seen['One']['id']}/add", json={}).status_code, 409)
 
     def test_removing_a_book_leaves_the_others_theirs(self):
         self.on()
@@ -112,7 +139,7 @@ class SharedTests(unittest.TestCase):
             c.post(f"/api/book/{book['id']}/private", json={"series": True})
             self.assertFalse((self.root / "shared" / "alex" / "list.json").exists())
         self.on()
-        self.assertEqual(list(self.seen_by("sam")), ["Two"])
+        self.assertEqual(list(self.seen_by("kim")), ["Two"])
 
     def test_a_book_can_be_private_from_the_moment_it_is_imported(self):
         self.on()
@@ -157,7 +184,7 @@ class SharedTests(unittest.TestCase):
             {**good, "sha256": sha, "title": "Link"}, {**good, "sha256": "../../kim/progress"}, 7, {**good, "title": ["x"]},
             {**good, "sha256": "a" * 64, "title": "Missing", "key": "k", "added_at": "soon"}]}))
         with self.as_("alex") as c:
-            self.assertEqual({b["title"] for b in c.get("/api/shared").json["books"]}, {"One", "Link", "Missing"})
+            self.assertEqual({b["title"] for b in c.get("/api/shared").json["books"]}, {"Link", "Missing"})
             for bad in (sha, "a" * 64, ".."):
                 self.assertEqual(c.post(f"/api/shared/{bad}/add", json={}).status_code, 404, bad)
 

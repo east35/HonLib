@@ -347,8 +347,8 @@ before the book joined the club. Only the person who made one can change it.
 ### Shared
 
 Several copies of HonLib on one server can show each other their books. **Add
-books** then has a **Shared** tab with every book on the server, each once, and
-who requested it. **Add** puts a book on your own shelves. From then on it is
+books** then has a **Shared** tab with every book on the server that you don't
+have yet, each once, and who requested it. **Add** puts a book on your own shelves. From then on it is
 yours: it stays when the other person deletes theirs, and places, highlights
 and journals are never shared this way.
 

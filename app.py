@@ -1389,14 +1389,14 @@ def shared_settings_unreadable(error):
 
 def _shared_state():
     on = shared.load_settings(_shared_settings_path())["on"]
-    # Whoever doesn't show their books doesn't see the others' either.
-    books = shared.everything() if on else []
+    # Whoever doesn't show their books doesn't see the others' either. What is
+    # on the shelves already, club books too, is left out.
+    books = [b for b in shared.everything() if _owned_copy(b) is None] if on else []
     return {"ok": True, "on": on, "books": [{
         "id": b["sha256"], "title": b["title"], "author": " & ".join(library.author_list(b["author"])), "series": b["series"],
         "series_index": b["series_index"], "has_cover": bool(b["has_cover"]),
         # The first to have it asked for it. The others added it after them.
-        "requested_by": ["You" if c["member"] == shared.MEMBER else club.display_name(c["member"]) for c in b["copies"]],
-        "in_library": _owned_copy(b) is not None,
+        "requested_by": [club.display_name(c["member"]) for c in b["copies"]],
     } for b in books]}
 
 
@@ -1521,7 +1521,9 @@ def _club_collect():
         app.logger.warning("book club: could not collect inbox: %s", e)
         return False
     if moved:
-        _club_publish(library.refresh_library(root))
+        books = library.refresh_library(root)
+        _club_publish(books)
+        _shared_publish(books)
     return bool(moved)
 
 
@@ -1604,6 +1606,8 @@ def add_book_to_club(book_id):
         return jsonify({"ok": False, "error": _write_problem(e) or str(e)}), 500
     books = library.refresh_library(current_library_folder())
     _club_publish(books)
+    # Joining changed the file, and Shared must not hand out the old one.
+    _shared_publish(books)
     return jsonify({"ok": True, "shared_with": [club.display_name(m) for m in shared_with]})
 
 

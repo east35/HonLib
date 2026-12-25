@@ -1411,8 +1411,7 @@ function renderShared(state) {
 function sharedRequest(book) {
   const [first, ...others] = book.requested_by;
   const list = (names) => names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
-  return `Requested by ${first === "You" ? "you" : first}` +
-    (others.length ? ` · also added by ${list(others.map((n) => n === "You" ? "you" : n))}` : "");
+  return `Requested by ${first}` + (others.length ? ` · also added by ${list(others)}` : "");
 }
 function renderSharedBooks() {
   const words = els.sharedSearch.value.toLocaleLowerCase().split(/\s+/).filter(Boolean);
@@ -1420,7 +1419,7 @@ function renderSharedBooks() {
     const text = [b.title, b.author, b.series, ...b.requested_by].join(" ").toLocaleLowerCase();
     return words.every((w) => text.includes(w));
   });
-  els.sharedCount.textContent = !sharedBooks.length ? "No books are shared yet." : !shown.length ? "No books match." : `${shown.length} ${shown.length === 1 ? "book" : "books"}`;
+  els.sharedCount.textContent = !sharedBooks.length ? "Nothing here that you don't have." : !shown.length ? "No books match." : `${shown.length} ${shown.length === 1 ? "book" : "books"}`;
   els.sharedResults.innerHTML = shown.map((b) => `
     <div class="irc-result shared-book" data-shared-id="${escapeHtml(b.id)}">
       <div class="shared-cover">${b.has_cover ? `<img src="/api/shared/${encodeURIComponent(b.id)}/cover" alt="" loading="lazy" decoding="async">` : ""}</div>
@@ -1429,7 +1428,7 @@ function renderSharedBooks() {
         <div class="irc-meta">${escapeHtml([b.author, b.series && `${b.series}${b.series_index ? ` #${b.series_index}` : ""}`].filter(Boolean).join(" · "))}</div>
         <div class="staging-note">${escapeHtml(sharedRequest(b))}</div>
       </div>
-      ${b.in_library ? `<div class="shared-have">In your library</div>` : `<button type="button" class="btn" data-shared-add aria-label="Add ${escapeHtml(b.title)}">Add</button>`}
+      ${b.added ? `<div class="shared-have">Added</div>` : `<button type="button" class="btn" data-shared-add aria-label="Add ${escapeHtml(b.title)}">Add</button>`}
     </div>`).join("");
 }
 async function askShared(ask) {
@@ -1460,10 +1459,9 @@ els.sharedResults.addEventListener("click", async (e) => {
   button.textContent = "Adding…";
   try {
     await api(`/api/shared/${encodeURIComponent(book.id)}/add`, { method: "POST", body: "{}" });
-    book.in_library = true;
-    book.requested_by.push("You");
+    book.added = true; // stays in sight until the tab is opened again
   } catch (e) {
-    if (e.data?.duplicate) book.in_library = true;
+    if (e.data?.duplicate) book.added = true;
     else alert("Couldn't add it: " + e.message);
   }
   renderSharedBooks();
