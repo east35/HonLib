@@ -192,7 +192,7 @@ class ReadingProgressTests(unittest.TestCase):
         data["books"]["one"].update(last_opened=when.isoformat().replace("+00:00", "Z"), **fields)
         progress.save_progress(data)
 
-    def test_of_two_places_the_one_read_last_wins(self):
+    def test_a_waiting_place_wins_when_read_later_and_further_on(self):
         base = progress.update_book_progress("one", cfi="a", percent=0.1)["entry"]["last_opened"]
         progress.update_book_progress("one", cfi="phone", percent=0.5)
         self.read_ago(3600)
@@ -200,10 +200,19 @@ class ReadingProgressTests(unittest.TestCase):
         late = progress.update_book_progress("one", cfi="earlier", percent=0.2, base=base, age=7200)
         self.assertTrue(late["stale"])
         self.assertEqual(self.place()["cfi"], "phone")
-        won = progress.update_book_progress("one", cfi="later", percent=0.3, base=base, age=60)
+        # Read later, but on a device that was left behind.
+        behind = progress.update_book_progress("one", cfi="behind", percent=0.49, base=base, age=60)
+        self.assertTrue(behind["stale"])
+        self.assertEqual(self.place()["cfi"], "phone")
+        self.assertNotIn("replaced", self.place())
+        won = progress.update_book_progress("one", cfi="later", percent=0.51, base=base, age=60)
         self.assertFalse(won["stale"])
         self.assertEqual(self.place()["cfi"], "later")
-        self.assertEqual(self.place()["replaced"]["cfi"], "phone")
+
+    def test_a_waiting_place_for_a_book_without_one_is_saved(self):
+        saved = progress.update_book_progress("one", cfi="a", percent=0.2, first=True, age=60)
+        self.assertFalse(saved["stale"])
+        self.assertEqual(self.place()["cfi"], "a")
 
     def test_a_waiting_place_that_loses_is_kept_when_it_was_further_on(self):
         progress.update_book_progress("one", cfi="phone", percent=0.3)

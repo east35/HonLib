@@ -265,8 +265,10 @@ def update_book_progress(book_id, *, cfi=None, percent=None, base=None, first=Fa
     replaces is kept as `replaced`, for the reader to go back to.
 
     `age` marks a place that waited on a device until it could be sent: how many
-    seconds ago it was read. When another device saved a place meanwhile, the one
-    read last wins, and the other is kept as `replaced` if it was further on."""
+    seconds ago it was read. When another device saved a place meanwhile, this one
+    only wins if it was read later and is at least as far on: picking up a device
+    that was left behind must not pull the book back. A place that loses though
+    it was further on is kept as `replaced`."""
     with _lock:
         data = load_progress()
         book_id = _current_id(data, book_id)
@@ -285,7 +287,9 @@ def update_book_progress(book_id, *, cfi=None, percent=None, base=None, first=Fa
             # answer was lost.
             return {"stale": False, "entry": current}
         waited = stale and age is not None
-        if stale and not (read_at and _is_older(current.get("read_at") or current.get("last_opened") or "", read_at)):
+        wins = (waited and read_at and _is_older(current.get("read_at") or current.get("last_opened") or "", read_at)
+                and _fraction(percent) >= (current.get("percent") or 0))
+        if stale and not wins:
             if waited and _keep_replaced(current, {"cfi": cfi, "percent": _fraction(percent)}, "other device", _now_iso()):
                 save_progress(data)
             return {"stale": True, "entry": current}

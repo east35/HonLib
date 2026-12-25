@@ -118,6 +118,8 @@ let bookmarkSaving = false;
 // relocations fired before the book reaches its saved position can't overwrite
 // real progress with a near-zero fraction.
 let readerReady = false;
+// The jump to a newer place that is under way, if any (see resyncReaderTo).
+let catchingUp = null;
 let lastRelocateMarker = null;
 let pageTurnsSinceRefresh = 0;
 let refreshFlashTimer = null;
@@ -416,7 +418,10 @@ async function sendPlace(bookId, retried = false) {
     if (current() || !own) {
       setPending(bookId, null);
       progress.books[bookId] = entry;
-      if (currentBook?.id === bookId && !own) await resyncReaderTo(entry);
+      // Still on the old page: what it saves next has to be refused as well.
+      if (currentBook?.id === bookId && !own && !(await resyncReaderTo(entry)) && currentBook?.id === bookId) {
+        progressBases.set(bookId, known.base || (known.first ? null : undefined));
+      }
       updateReplacedBar();
     }
     updateUnsaved();
@@ -441,12 +446,36 @@ async function sendPlace(bookId, retried = false) {
 }
 
 // Jump the open reader to a server-authoritative position (after a stale-write
-// rejection or a focus refresh). No-ops when there's nothing to move to.
-async function resyncReaderTo(entry) {
-  if (!readerView || !readerReady || !entry) return;
-  const target = entry.cfi || (Number.isFinite(entry.percent) ? { fraction: entry.percent } : null);
-  if (!target) return;
-  try { await readerView.goTo(target); } catch {}
+// rejection or a focus refresh). Returns whether it got there. foliate quietly
+// ignores a jump asked for while a page is turning, which is just when a stale
+// write is refused, so ask until it arrives. Until then the page on the screen
+// is the old one: it isn't saved, and can't be turned.
+function resyncReaderTo(entry) {
+  if (!readerView || !readerReady || !entry) return Promise.resolve(false);
+  // Waking up can ask twice, and a refused save once more.
+  if (catchingUp?.cfi === entry.cfi && catchingUp?.percent === entry.percent) return catchingUp.done;
+  const jump = catchingUp = { cfi: entry.cfi, percent: entry.percent };
+  return jump.done = jumpTo(entry, jump);
+}
+async function jumpTo(entry, jump) {
+  const targets = [entry.cfi, Number.isFinite(entry.percent) ? { fraction: entry.percent } : null].filter(Boolean);
+  const view = readerView;
+  let arrived = false;
+  const note = (e) => { if (e.detail?.reason === "navigation") arrived = true; };
+  try {
+    for (const target of targets) {
+      for (let tries = 0; tries < 10 && !arrived; tries++) {
+        if (tries) await new Promise((resolve) => setTimeout(resolve, 100));
+        if (view !== readerView || jump !== catchingUp) return false;
+        // Only while asking: a page turned into the next chapter says the same.
+        view.renderer.addEventListener("relocate", note);
+        try { await view.goTo(target); } catch { break; } finally { view.renderer?.removeEventListener("relocate", note); }
+      }
+    }
+  } finally {
+    if (jump === catchingUp) catchingUp = null;
+  }
+  return arrived;
 }
 
 // The e-reader sends its place without knowing ours. When that moved the book
@@ -467,7 +496,7 @@ async function answerReplaced(goBack) {
   if (!kept) return;
   writeStored(REPLACED_ANSWERED_KEY, { ...readStored(REPLACED_ANSWERED_KEY), [book.id]: kept.at });
   updateReplacedBar();
-  if (goBack) await resyncReaderTo(kept);
+  if (goBack && await resyncReaderTo(kept)) await saveBookProgress(book, currentLocation.cfi, currentLocation.fraction);
   try { await api("/api/progress/replaced", { method: "POST", body: JSON.stringify({ book_id: book.id }) }); } catch {}
 }
 els.replacedBack.addEventListener("click", () => answerReplaced(true));
@@ -498,10 +527,14 @@ async function refreshOpenReaderProgress() {
   // new its timestamp looks — it is our own page turn coming back around.
   // Unless the e-reader sent it, which can be to a page this session was on.
   const jumped = !!entry.replaced && entry.replaced.at === entry.last_opened;
-  if (base && isNewerToken(entry.last_opened, base) && (jumped || !isOwnWrite(currentBook.id, entry.cfi))) {
-    progress.books[currentBook.id] = entry;
-    progressBases.set(currentBook.id, entry.last_opened);
-    await resyncReaderTo(entry);
+  // The app stamps a place it keeps offline itself, in nine decimals. That time
+  // can be later than the newer place's, so any other answer counts.
+  const newer = /\.\d{9}Z$/.test(base || "") ? entry.last_opened !== base : base && isNewerToken(entry.last_opened, base);
+  if (newer && (jumped || !isOwnWrite(currentBook.id, entry.cfi))) {
+    const id = currentBook.id;
+    if (!(await resyncReaderTo(entry)) || currentBook?.id !== id) return;
+    progress.books[id] = entry;
+    progressBases.set(id, entry.last_opened);
     updateReplacedBar();
   }
 }
@@ -1773,6 +1806,7 @@ function awaitViewerSize(timeout = 2000) {
 }
 async function openReader(book, nextVisit = null) {
   readerReady = false;
+  catchingUp = null;
   stopClubPositions();
   visit = nextVisit;
   lastRelocateMarker = null;
@@ -1849,7 +1883,7 @@ async function openReader(book, nextVisit = null) {
     updateClubPageReaders(e.currentTarget);
     updateBookmarkButton();
     if (!els.tocView.classList.contains("hidden")) updateTocView();
-    if (readerReady && !visit) await saveBookProgress(book, loc.cfi || null, loc.fraction || 0);
+    if (readerReady && !visit && !catchingUp) await saveBookProgress(book, loc.cfi || null, loc.fraction || 0);
   });
   // foliate asks how to draw each annotation it is given, and gives every
   // section an empty overlay when it loads.
@@ -3798,7 +3832,7 @@ document.addEventListener("pointerdown", (e) => {
 });
 els.readerClose.addEventListener("click", leaveReader);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshOpenReaderProgress(); });
-window.addEventListener("online", flushPlaces);
+window.addEventListener("online", () => flushPlaces().then(refreshOpenReaderProgress));
 window.addEventListener("focus", refreshOpenReaderProgress);
 els.tocToggle.addEventListener("click", openTocView);
 els.readerCollapse.addEventListener("click", hideReaderChrome);
@@ -3899,6 +3933,7 @@ function ownPageTurns(renderer) {
   }
 }
 function turnPage(go) {
+  if (catchingUp) return;
   // On its way somewhere: not to be pulled back (see keepThePage).
   settledStart = null;
   turningPage = true;
