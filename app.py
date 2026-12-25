@@ -29,7 +29,6 @@ import shelving
 import crosspoint_sync
 from shelving import folder_key as _folder_key, library_dir_for as _library_dir_for, safe_name as _safe_name
 import web_bundle
-from acquisition.sites import find_site
 
 IRC_CLIENT_METHODS = ("status", "search", "download", "start_background")
 
@@ -85,10 +84,18 @@ access = access_control.Access(
 signin_throttle = access_control.Throttle()
 sync_throttle = access_control.Throttle()
 COOKIE_SECURE = os.environ.get("EBOOK_LIB_COOKIE_SECURE") == "1"
+VISITOR_HEADER = (os.environ.get("EBOOK_LIB_VISITOR_HEADER") or "").strip()
 CROSSPOINT_SYNC_USERNAME = os.environ.get("EBOOK_LIB_CROSSPOINT_SYNC_USERNAME") or ""
 CROSSPOINT_SYNC_PASSWORD = os.environ.get("EBOOK_LIB_CROSSPOINT_SYNC_PASSWORD") or ""
 PUBLIC_PATHS = {"/login", "/signed-out.js", "/style.css", "/manifest.webmanifest", "/sw.js", "/favicon.ico"}
 PUBLIC_PREFIXES = ("/img/", "/vendor/")
+
+
+def _visitor():
+    """Whose guesses these are: the address a proxy reports, when a setting
+    names the header it does that in, else the one that connected."""
+    reported = request.headers.get(VISITOR_HEADER, "") if VISITOR_HEADER else ""
+    return access_control.reported_address(reported) or request.remote_addr
 
 
 def _load_secret_key():
@@ -207,7 +214,7 @@ def _crosspoint_sync_refusal():
     denied = jsonify({"code": 2001, "message": "Unauthorized"}), 401
     if not CROSSPOINT_SYNC_USERNAME or not CROSSPOINT_SYNC_PASSWORD:
         return denied
-    wait = sync_throttle.attempt(request.remote_addr)
+    wait = sync_throttle.attempt(_visitor())
     if wait:
         return jsonify({"code": 2001, "message": access_control.wait_text(wait)}), 429, {"Retry-After": str(wait)}
     expected_key = hashlib.md5(CROSSPOINT_SYNC_PASSWORD.encode("utf-8")).hexdigest()
@@ -215,7 +222,7 @@ def _crosspoint_sync_refusal():
     key_ok = hmac.compare_digest(request.headers.get("x-auth-key", "").encode(), expected_key.encode())
     if not (user_ok and key_ok):
         return denied
-    sync_throttle.passed(request.remote_addr)
+    sync_throttle.passed(_visitor())
     return None
 
 
@@ -311,11 +318,11 @@ def login():
         return _access_page("/login", message, "Sign in", status=503, **page, error=(
             "The file holding the password can't be read. Set EBOOK_LIB_PASSWORD and restart HonLib."))
     if request.method == "POST":
-        wait = signin_throttle.attempt(request.remote_addr)
+        wait = signin_throttle.attempt(_visitor())
         if wait:
             return _access_page("/login", message, "Sign in", wait=wait, error=access_control.wait_text(wait), **page)
         if access.check(request.form.get("username", ""), request.form.get("password", "")):
-            signin_throttle.passed(request.remote_addr)
+            signin_throttle.passed(_visitor())
             _sign_in()
             return redirect("/")
         return _access_page("/login", message, "Sign in", error="Incorrect credentials.", **page)
@@ -346,13 +353,13 @@ def change_password():
     fields = {"ask_current": True, "ask_new": True}
     error = ""
     if request.method == "POST":
-        wait = signin_throttle.attempt(request.remote_addr)
+        wait = signin_throttle.attempt(_visitor())
         if wait:
             return _access_page("/password", message, "Change password", wait=wait, error=access_control.wait_text(wait), **fields)
         if not access.check("", request.form.get("current", "")):
             error = "The current password is wrong."
         else:
-            signin_throttle.passed(request.remote_addr)
+            signin_throttle.passed(_visitor())
             new, error = _new_password()
         if not error:
             try:
@@ -666,24 +673,6 @@ def _cover_response(url):
     resp = send_file(BytesIO(content), mimetype=mime)
     resp.headers["Cache-Control"] = "public, max-age=86400"
     return resp
-
-
-def run_url_download(jid, url):
-    try:
-        site = find_site(url)
-        if not site:
-            raise ValueError("Only addresses that start with https://standardebooks.org work here")
-        Path(current_staging_folder()).mkdir(parents=True, exist_ok=True)
-        dest = site.download(url, current_staging_folder(), log=lambda line: job_log(jid, line), stop=lambda: job_should_stop(jid))
-        if not library.is_valid_epub(dest):
-            try:
-                Path(dest).unlink()
-            except Exception:
-                pass
-            raise ValueError("Downloaded file is not a valid EPUB")
-        finish_job(jid, True, result={"path": str(dest)})
-    except Exception as e:
-        finish_job(jid, False, _write_problem(e) or str(e))
 
 
 def run_irc_search(jid, query):
@@ -1037,19 +1026,6 @@ def journal_export(doc_id):
     )
     resp.headers["Cache-Control"] = "no-store"
     return resp
-
-
-@app.route("/api/download", methods=["POST"])
-def start_url_download():
-    if not request.is_json:
-        return jsonify({"ok": False, "error": "JSON request required"}), 415
-    data = request.get_json(silent=True) or {}
-    url = (data.get("url") or "").strip()
-    if not url:
-        return jsonify({"ok": False, "error": "Missing URL"}), 400
-    jid = new_job("url-download")
-    threading.Thread(target=run_url_download, args=(jid, url), daemon=True).start()
-    return jsonify({"ok": True, "job_id": jid})
 
 
 @app.route("/api/jobs/<jid>")

@@ -63,6 +63,8 @@ try {
   near((await state()).barBottom, before, "pressing a button moved the bar");
   await page.mouse.up();
   assert.equal(await page.locator("#drawer").isVisible(), true, "tap on a half-shown bar was lost");
+  const last = page.locator("#drawer .drawer-body a, #drawer .drawer-body button").last();
+  assert.equal(await last.getAttribute("href"), "https://github.com/east35/lib-sdk/releases", "the drawer doesn't end with the app's releases");
   await page.locator("#drawer .drawer-head button").click();
 
   // Closing from the stuck title moves the page, but the reader didn't scroll.

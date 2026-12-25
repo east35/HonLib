@@ -361,13 +361,13 @@ body.journal-open{overflow:hidden}
 /* Menu controls fill the width, with their options sharing it and centered. */
 #drawer .drawer-field>.seg{display:flex;width:100%;align-self:stretch}
 #drawer .drawer-field>.seg button{flex:1 1 0;padding-left:4px;padding-right:4px;display:flex;align-items:center;justify-content:center;text-align:center}
-#drawer .drawer-field>.btn{width:100%;align-self:stretch;text-align:center}
+#drawer .drawer-field>.btn{width:100%;align-self:stretch;text-align:center;text-decoration:none}
 
 /* ---- Add books ---------------------------------------------------------- */
 .add-way{padding:0 0 20px;margin:0 0 20px;border-bottom:2px solid var(--fg)}
 .add-way:last-child{padding-bottom:0;margin-bottom:0;border-bottom:0}
 .add-way h4{margin:0 0 10px}
-.add-way input[type="url"],.add-way input[type="text"]{width:100%}
+.add-way input[type="text"]{width:100%}
 .visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .staging-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .staging-row .staging-title{margin:0}

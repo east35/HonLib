@@ -16,7 +16,8 @@ async function runEngine(name, engine) {
   try {
     const page = await (await browser.newContext({ serviceWorkers: "block" })).newPage();
     const jobs = new Map();
-    await page.route((url) => url.pathname === "/api/download", (route) => route.fulfill({ json: { ok: true, job_id: "job1" } }));
+    await page.route((url) => url.pathname === "/api/irc/search", (route) => route.fulfill({ json: { ok: true, job_id: "job1" } }));
+    await page.route((url) => url.pathname === "/api/irc/status", (route) => route.fulfill({ json: { ok: true } }));
     await page.route((url) => url.pathname.startsWith("/api/jobs/"), (route) => {
       const cancel = route.request().url().includes("/cancel");
       if (cancel) { jobs.set("cancelled", true); return route.fulfill({ json: { ok: true } }); }
@@ -29,16 +30,19 @@ async function runEngine(name, engine) {
     await page.locator("#open-download").click();
     assert.equal(await page.locator("#irc-way").isVisible(), false, "the plugin's search shows without the plugin");
 
-    // Stop, and being cut off, each end a job once.
-    const stop = page.locator("#site-stop"), log = page.locator("#site-log");
-    await page.locator("#site-url").fill("https://standardebooks.org/ebooks/a/b");
+    // Stop, and being cut off, each end a job once. Searching with the plugin is what starts one.
+    await page.route((url) => url.pathname === "/api/features", (route) => route.fulfill({ json: { irc: true, cant_write: [] } }));
+    await page.reload({ waitUntil: "networkidle" });
+    await page.locator("#open-download").click();
+    const stop = page.locator("#irc-stop"), log = page.locator("#irc-log");
+    await page.locator("#irc-query").fill("a book");
     assert.equal(await stop.isVisible(), false);
-    await page.locator("#site-download").click();
+    await page.locator("#irc-search").click();
     await stop.click();
     await stop.waitFor({ state: "hidden" });
     assert.match(await log.textContent(), /Stopping…\nStopped\.$/);
     jobs.clear(); jobs.set("gone", true);
-    await page.locator("#site-download").click();
+    await page.locator("#irc-search").click();
     await log.getByText("interrupted").waitFor();
     await page.waitForTimeout(1500);
     assert.equal(jobs.get("asked"), 1, "kept asking after a job that is gone");

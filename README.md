@@ -86,9 +86,8 @@ reader behavior consistent.
 
 - **Library** — cover grid or table view, search, sort, filter, and permanently
   delete unwanted EPUBs without visiting the NAS filesystem.
-- **Add books** — upload EPUBs from any device, or give the address of a book on
-  [Standard Ebooks](https://standardebooks.org). They wait in staging, where you
-  can correct the details and cover before importing.
+- **Add books** — upload EPUBs from any device. They wait in staging, where you can
+  correct the details and cover before importing.
 - **Reader** — paginated reading with adjustable fonts (incl. dyslexia-friendly
   faces like Atkinson Hyperlegible), light and dark themes tuned for e-ink, and tap-a-word dictionary lookups.
 - **Progress sync** — your place in each book follows you between devices.
@@ -148,9 +147,8 @@ book, as long as the library doesn't hold a second copy of it.
 
 ### Adding books
 
-**+** at the top of the library takes EPUB files from the device you're on, or
-the address of a book on Standard Ebooks. New books go to **Staging**. There you
-can correct the title, author, series and cover, then import the book or discard
+**+** at the top of the library takes EPUB files from the device you're on.
+New books go to **Staging**. There you can correct the title, author, series and cover, then import the book or discard
 it. HonLib asks first when you already have that book. You can also copy files
 straight into the books folder and tap refresh.
 
@@ -248,6 +246,7 @@ every change. The most common ones:
 | `EBOOK_LIB_USERNAME`      | _(empty)_        | Optional username for login                      |
 | `EBOOK_LIB_NO_PASSWORD`   | _(empty)_        | Set to `1` to run a new copy without a password (trusted network only) |
 | `EBOOK_LIB_COOKIE_SECURE` | _(empty)_        | Set to `1` only when served entirely over HTTPS  |
+| `EBOOK_LIB_VISITOR_HEADER` | _(empty)_       | Behind a reverse proxy, the header that holds the visitor's address; see below |
 | `EBOOK_LIB_CROSSPOINT_SYNC_USERNAME` | _(empty)_ | XTEINK sync username; enable with a separate sync password |
 | `EBOOK_LIB_CROSSPOINT_SYNC_PASSWORD` | _(empty)_ | XTEINK sync password; never reuse your HonLib login password |
 | `EBOOK_LIB_CLUB_DIR`      | _(empty)_        | Shared book club folder on the host; see below   |
@@ -278,6 +277,10 @@ password it still has none. Set `EBOOK_LIB_PASSWORD` before exposing it beyond
 your home network. Only set `EBOOK_LIB_COOKIE_SECURE=1` when every entry point
 is HTTPS (e.g. behind a reverse proxy with TLS). Behind a reverse proxy all
 visitors share one address, so they also share the wait after wrong passwords.
+To tell them apart, set `EBOOK_LIB_VISITOR_HEADER` to the header the proxy puts
+the visitor's address in: `CF-Connecting-IP` for a Cloudflare tunnel,
+`X-Forwarded-For` for most others. Do this only when the proxy is the one way
+in, because anyone who gets around it could make the header up.
 
 ### XTEINK CrossPoint progress test
 

@@ -167,6 +167,15 @@ class Throttle:
             self._tries.pop(self.key(address), None)
 
 
+def reported_address(value):
+    """The address in a proxy's header, or "" when it holds none. A proxy adds
+    its own entry last, and only that one can't be made up by the visitor."""
+    try:
+        return str(ipaddress.ip_address(value.rsplit(",", 1)[-1].strip()))
+    except ValueError:
+        return ""
+
+
 def wait_text(seconds):
     if seconds < 90:
         return f"Too many wrong passwords. Try again in {seconds} second{'' if seconds == 1 else 's'}."
