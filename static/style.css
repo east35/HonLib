@@ -361,7 +361,7 @@ body.journal-open{overflow:hidden}
 /* Menu controls fill the width, with their options sharing it and centered. */
 #drawer .drawer-field>.seg{display:flex;width:100%;align-self:stretch}
 #drawer .drawer-field>.seg button{flex:1 1 0;padding-left:4px;padding-right:4px;display:flex;align-items:center;justify-content:center;text-align:center}
-#drawer .drawer-field>.btn{width:100%;align-self:stretch;text-align:center}
+#drawer .drawer-field>.btn{width:100%;align-self:stretch;text-align:center;text-decoration:none}
 
 /* ---- Add books ---------------------------------------------------------- */
 .add-way{padding:0 0 20px;margin:0 0 20px;border-bottom:2px solid var(--fg)}
