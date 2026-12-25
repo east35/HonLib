@@ -251,7 +251,8 @@ every change. The most common ones:
 | `EBOOK_LIB_CROSSPOINT_SYNC_USERNAME` | _(empty)_ | XTEINK sync username; enable with a separate sync password |
 | `EBOOK_LIB_CROSSPOINT_SYNC_PASSWORD` | _(empty)_ | XTEINK sync password; never reuse your HonLib login password |
 | `EBOOK_LIB_CLUB_DIR`      | _(empty)_        | Shared book club folder on the host; see below   |
-| `EBOOK_LIB_MEMBER`        | _(empty)_        | This instance's book club name, e.g. `alex`      |
+| `EBOOK_LIB_MEMBER`        | _(empty)_        | This instance's name for the book club and Shared, e.g. `alex` |
+| `EBOOK_LIB_SHARED_DIR`    | _(empty)_        | Folder on the host where instances show each other their books; see below |
 | `PUID`, `PGID`            | `1000`           | User and group on the host that HonLib runs as   |
 
 HonLib needs to write to the books folder to import and delete. Set `PUID` and
@@ -342,6 +343,28 @@ other journals. It shows both readers' highlights, notes and tags from that
 book, and the other person's highlights are marked in the pages too. Everything
 you highlight in a club book is shared this way, including highlights made
 before the book joined the club. Only the person who made one can change it.
+
+### Shared
+
+Several copies of HonLib on one server can show each other their books. **Add
+books** then has a **Shared** tab with every book on the server, each once, and
+who requested it. **Add** puts a book on your own shelves. From then on it is
+yours: it stays when the other person deletes theirs, and places, highlights
+and journals are never shared this way.
+
+```sh
+EBOOK_LIB_SHARED_DIR=/srv/honlib-shared   # the same folder for every copy
+EBOOK_LIB_MEMBER=alex                     # each copy its own name
+```
+
+Nothing is shown to anyone until you choose **Turn on Shared** in that tab, and
+whoever hasn't turned it on doesn't see the others' books either. **Keep
+private**, in a book's options and when importing one, hides a book or a whole
+series. It doesn't take a book back from someone who already added it.
+
+Each copy writes only its own part of that folder and reads the others'. On
+btrfs or XFS, with the library on the same filesystem, the files in it take no
+extra space. Keep the folder outside every library.
 
 ## Optional modules
 

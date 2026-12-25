@@ -24,6 +24,7 @@ import covers
 import journal
 import library
 import progress
+import shared
 import shelving
 import crosspoint_sync
 from shelving import folder_key as _folder_key, library_dir_for as _library_dir_for, safe_name as _safe_name
@@ -415,6 +416,7 @@ def _folders():
     return {
         "books": current_library_folder(), "staging": current_staging_folder(), "settings": CONFIG_DIR,
         "journal": journal.JOURNAL_DIR, "book club": club.CLUB_DIR if club.enabled() else None,
+        "shared books": shared.own_folder() if shared.enabled() else None,
     }
 
 
@@ -469,7 +471,7 @@ def _add_places(books):
         place = places.get(book["id"], {})
         book["percent"] = float(place.get("percent") or 0)
         book["last_opened"] = place.get("last_opened")
-    return books
+    return _add_private(books)
 
 
 def _book_path_by_id(book_id):
@@ -1074,10 +1076,12 @@ def cancel_job(jid):
 def features():
     # Books and staging say so when something is done with them, and a books
     # folder may be read-only on purpose. In these, a save fails unseen.
-    shared = club.shared_folders() if club.enabled() else []
-    cant_write = [name for name, paths in (("settings", [CONFIG_DIR]), ("journal", [journal.JOURNAL_DIR]), ("book club", shared))
+    club_folders = club.shared_folders() if club.enabled() else []
+    shared_folders = [shared.own_folder()] if shared.enabled() else []
+    cant_write = [name for name, paths in (("settings", [CONFIG_DIR]), ("journal", [journal.JOURNAL_DIR]), ("book club", club_folders),
+                                            ("shared books", shared_folders))
                   if not all(_can_write(path) for path in paths)]
-    return jsonify({"irc": HAS_IRC, "signed_in": access.enabled, "can_change_password": access.can_change,
+    return jsonify({"irc": HAS_IRC, "shared": shared.enabled(), "signed_in": access.enabled, "can_change_password": access.can_change,
                     "cant_write": [_cant_write(name) for name in cant_write]})
 
 
@@ -1235,12 +1239,17 @@ def import_staged_book(staging_id):
                 return conflict
             # Last edit to the file: from here on both copies stay identical.
             library.write_club_id(src, library.read_club_id(src) or club.new_club_id())
+        if data.get("private") is True and shared.enabled():
+            # Before it is on the shelves, so the others never get to see it.
+            key = library.book_key_for(library.read_book_metadata(src))
+            shared.change_settings(_shared_settings_path(), lambda s: shared.set_private(s, {"key": key}, only_book=True))
         dest = _library_destination_for(src)
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(src), str(dest))
         shared_with = club.share_book(dest) if book_club else []
         books = _add_places(library.refresh_library(current_library_folder()))
         _club_publish(books)  # also keeps the partner's duplicate check current
+        _shared_publish(books)
         return jsonify({
             "ok": True,
             "path": dest.relative_to(Path(current_library_folder()).resolve()).as_posix(),
@@ -1264,6 +1273,7 @@ def list_library():
     if not _club_collect():
         _club_publish()
     books = _add_places(library.scan_library(current_library_folder(), use_cache=True))
+    _shared_publish(books)
     return _library_answer(books)
 
 
@@ -1272,6 +1282,7 @@ def refresh_library():
     _club_collect()
     books = _add_places(library.refresh_library(current_library_folder()))
     _club_publish(books)
+    _shared_publish(books)
     return _library_answer(books)
 
 
@@ -1302,6 +1313,7 @@ def delete_book(book_id):
         app.logger.error("%s: %s", e, e.__cause__)
     books = _add_places(library.refresh_library(current_library_folder()))
     _club_publish(books)
+    _shared_publish(books)
     return jsonify({
         "ok": True,
         "deleted": {"id": book_id, "title": book.get("title") or path.stem},
@@ -1337,6 +1349,135 @@ def book_cover(book_id):
     resp.set_etag(etag)
     resp.headers["Cache-Control"] = "public, max-age=604800"
     return resp
+
+
+# ---- Shared ----------------------------------------------------------------
+
+def _shared_settings_path():
+    return CONFIG_DIR / "shared.json"
+
+
+def _add_private(books):
+    """Say which books the others can't see, where there are others."""
+    if shared.enabled():
+        try:
+            settings = shared.load_settings(_shared_settings_path())
+        except shared.SettingsUnreadable:
+            return books
+        for book in books:
+            book["private"], book["private_series"] = shared.private_by(book, settings)
+    return books
+
+
+def _shared_publish(books=None):
+    if not shared.enabled():
+        return
+    root = current_library_folder()
+    try:
+        shared.publish(books if books is not None else library.scan_library(root, use_cache=True),
+                       shared.load_settings(_shared_settings_path()),
+                       lambda book: library.resolve_book_path(root, book["path"]))
+    except (OSError, shared.SettingsUnreadable) as e:
+        app.logger.warning("shared: could not publish: %s", e)
+
+
+@app.errorhandler(shared.SettingsUnreadable)
+def shared_settings_unreadable(error):
+    app.logger.error("shared: %s: %s", error, error.__cause__)
+    return jsonify({"ok": False, "error": "What you keep private can't be read, so nothing about sharing was changed."}), 503
+
+
+def _shared_state():
+    on = shared.load_settings(_shared_settings_path())["on"]
+    # Whoever doesn't show their books doesn't see the others' either.
+    books = shared.everything() if on else []
+    return {"ok": True, "on": on, "books": [{
+        "id": b["sha256"], "title": b["title"], "author": " & ".join(library.author_list(b["author"])), "series": b["series"],
+        "series_index": b["series_index"], "has_cover": bool(b["has_cover"]),
+        # The first to have it asked for it. The others added it after them.
+        "requested_by": ["You" if c["member"] == shared.MEMBER else club.display_name(c["member"]) for c in b["copies"]],
+        "in_library": _owned_copy(b) is not None,
+    } for b in books]}
+
+
+@app.route("/api/shared")
+def shared_books():
+    if not shared.enabled():
+        abort(404)
+    _shared_publish()
+    return jsonify(_shared_state())
+
+
+@app.route("/api/shared", methods=["POST"])
+def switch_shared():
+    if not shared.enabled():
+        abort(404)
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data.get("on"), bool):
+        return jsonify({"ok": False, "error": "JSON request required"}), 415
+    shared.change_settings(_shared_settings_path(), lambda s: s.update(on=data["on"]))
+    _shared_publish()
+    return jsonify(_shared_state())
+
+
+@app.route("/api/shared/<sha>/cover")
+def shared_cover(sha):
+    if not shared.enabled() or not shared.load_settings(_shared_settings_path())["on"]:
+        abort(404)
+    path = shared.file_of(sha)
+    try:
+        content, mime, _ = library.cover_thumbnail(path, CONFIG_DIR / "cover-cache")
+    except Exception:
+        abort(404)
+    from io import BytesIO
+    resp = send_file(BytesIO(content), mimetype=mime)
+    # Private, because the address is no secret and the book may become one.
+    resp.headers["Cache-Control"] = "private, max-age=86400"
+    return resp
+
+
+@app.route("/api/shared/<sha>/add", methods=["POST"])
+def add_shared_book(sha):
+    if not request.is_json:
+        return jsonify({"ok": False, "error": "JSON request required"}), 415
+    if not shared.enabled() or not shared.load_settings(_shared_settings_path())["on"]:
+        abort(404)
+    with _upload_lock:
+        src = shared.file_of(sha)
+        if src is None:
+            return jsonify({"ok": False, "error": "This book is no longer shared."}), 404
+        library.refresh_library(current_library_folder())
+        if _owned_copy(library.read_book_metadata(src)):
+            return jsonify({"ok": False, "duplicate": True, "error": "This book is already in your library."}), 409
+        try:
+            shared.add(sha, _library_destination_for)
+        except FileNotFoundError:
+            return jsonify({"ok": False, "error": "This book is no longer shared."}), 404
+        except ValueError as e:
+            return jsonify({"ok": False, "error": str(e)}), 500
+    books = _add_places(library.refresh_library(current_library_folder()))
+    _club_publish(books)
+    _shared_publish(books)
+    return _library_answer(books)
+
+
+@app.route("/api/book/<book_id>/private", methods=["POST"])
+def keep_private(book_id):
+    """{"book": bool} and {"series": bool}: whether the others may see it."""
+    if not shared.enabled():
+        abort(404)
+    data = request.get_json(silent=True) or {}
+    if not data or any(not isinstance(data.get(k), (bool, type(None))) for k in ("book", "series")):
+        return jsonify({"ok": False, "error": "JSON request required"}), 415
+    try:
+        _, book = _book_path_by_id(book_id)
+    except (FileNotFoundError, ValueError):
+        return jsonify({"ok": False, "error": "Book not found"}), 404
+    shared.change_settings(_shared_settings_path(),
+                           lambda s: shared.set_private(s, book, only_book=data.get("book"), series=data.get("series")))
+    books = _add_places(library.scan_library(current_library_folder(), use_cache=True))
+    _shared_publish(books)
+    return _library_answer(books)
 
 
 # ---- Book club -------------------------------------------------------------

@@ -35,6 +35,21 @@ if [ -n "${HONLIB_TEST_SERIES:-}" ]; then
     --series "Wayfarers" --series-index 2
 fi
 
+# Shared needs a second person on the server, who has two books to show.
+if [ -n "${HONLIB_TEST_SHARED:-}" ]; then
+  mkdir -p "$TMP/sam"
+  for title in "Sam's First" "Sam's Second"; do
+    "$PYTHON" "$ROOT/tests/fixtures/make_split_chapter_epub.py" "$TMP/sam/$title.epub" \
+      --title "$title" --author "Bea Writer" --identifier "urn:test:$title"
+  done
+  export EBOOK_LIB_SHARED_DIR="$TMP/shared"
+  PYTHONPATH="$ROOT" EBOOK_LIB_MEMBER=sam "$PYTHON" -c "
+import library, shared
+shared.publish(library.scan_library('$TMP/sam'), {'on': True, 'books': [], 'series': []}, lambda b: library.resolve_book_path('$TMP/sam', b['path']))
+"
+  export EBOOK_LIB_MEMBER=alex
+fi
+
 PYTHONPATH="$ROOT" \
 EBOOK_LIB_CROSSPOINT_SYNC_USERNAME="reader" \
 EBOOK_LIB_CROSSPOINT_SYNC_PASSWORD="test-only" \

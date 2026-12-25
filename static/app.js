@@ -12,6 +12,8 @@ const els = {
   ircStop: $("#irc-stop"), siteUrl: $("#site-url"), siteDownload: $("#site-download"), siteStop: $("#site-stop"), siteLog: $("#site-log"),
   uploadFiles: $("#upload-files"), uploadChoose: $("#upload-choose"), uploadStatus: $("#upload-status"),
   replacedBar: $("#replaced-bar"), replacedLabel: $("#replaced-label"), replacedBack: $("#replaced-back"), replacedKeep: $("#replaced-keep"),
+  segShared: $("#seg-shared"), paneShared: $("#pane-shared"), sharedOff: $("#shared-off"), sharedOn: $("#shared-on"), sharedList: $("#shared-list"), sharedSearch: $("#shared-search"), sharedCount: $("#shared-count"), sharedResults: $("#shared-results"), sharedStop: $("#shared-stop"), sharedProblem: $("#shared-problem"),
+  bookActionPrivate: $("#book-action-private"), bookActionPrivateSeries: $("#book-action-private-series"),
   segAdd: $("#seg-add"), segStaging: $("#seg-staging"), paneAdd: $("#pane-add"), paneStaging: $("#pane-staging"),
   library: $("#library"), librarySection: $("#library-section"), inprogress: $("#inprogress"), inprogressSection: $("#inprogress-section"), finished: $("#finished"), finishedSection: $("#finished-section"),
   flatSection: $("#flat-section"), flatResults: $("#flat-results"), resultsHead: $("#results-head"), resultsClear: $("#results-clear"), shelvesToggle: $("#shelves-toggle"),
@@ -989,6 +991,13 @@ function openBookActions(book, mode = "maintenance") {
   els.bookActionDevice.classList.toggle("hidden", book.kept === undefined);
   els.bookActionDevice.textContent = book.kept ? "Remove from this device" : "Keep on this device";
   els.bookActionDevice.disabled = false;
+  // Only where there are others to keep it from. A private series says it all.
+  els.bookActionPrivate.classList.toggle("hidden", book.private === undefined || book.private_series);
+  els.bookActionPrivate.textContent = book.private ? "Show in Shared" : "Keep private";
+  els.bookActionPrivate.disabled = false;
+  els.bookActionPrivateSeries.classList.toggle("hidden", book.private === undefined || !book.series);
+  els.bookActionPrivateSeries.textContent = book.private_series ? "Show series in Shared" : "Keep series private";
+  els.bookActionPrivateSeries.disabled = false;
   renderClubPanel(book);
   renderClubAction(book);
   // Focus the title, not a button: a focused first button gets the browser's
@@ -1017,6 +1026,22 @@ els.bookActionDevice.addEventListener("click", async () => {
     els.bookActionDevice.disabled = false;
   }
 });
+for (const [button, what, field] of [[els.bookActionPrivate, "book", "private"], [els.bookActionPrivateSeries, "series", "private_series"]]) {
+  button.addEventListener("click", async () => {
+    const book = bookActionsBook;
+    if (!book) return;
+    button.disabled = true;
+    try {
+      await api(`/api/book/${encodeURIComponent(book.id)}/private`, { method: "POST", body: JSON.stringify({ [what]: !book[field] }) });
+      setLibraryData(await api("/api/library"));
+      renderSections();
+      closeBookActions();
+    } catch (e) {
+      alert("Couldn't change that: " + e.message);
+      button.disabled = false;
+    }
+  });
+}
 els.bookActionReset.addEventListener("click", async () => {
   const book = bookActionsBook;
   if (!book) return;
@@ -1367,14 +1392,85 @@ async function stopJobs(stopEl) {
 }
 
 function setAddTab(tab) {
-  const staging = tab === "staging";
-  els.paneAdd.classList.toggle("hidden", staging);
-  els.paneStaging.classList.toggle("hidden", !staging);
-  els.segAdd.classList.toggle("active", !staging);
-  els.segAdd.setAttribute("aria-selected", String(!staging));
-  els.segStaging.classList.toggle("active", staging);
-  els.segStaging.setAttribute("aria-selected", String(staging));
+  for (const [name, button, pane] of [["add", els.segAdd, els.paneAdd], ["staging", els.segStaging, els.paneStaging], ["shared", els.segShared, els.paneShared]]) {
+    pane.classList.toggle("hidden", name !== tab);
+    button.classList.toggle("active", name === tab);
+    button.setAttribute("aria-selected", String(name === tab));
+  }
 }
+
+// ---- Shared: every book on this server ----
+let sharedBooks = [];
+function renderShared(state) {
+  els.sharedProblem.classList.add("hidden");
+  els.sharedOff.classList.toggle("hidden", state.on);
+  els.sharedList.classList.toggle("hidden", !state.on);
+  sharedBooks = state.books;
+  renderSharedBooks();
+}
+function sharedRequest(book) {
+  const [first, ...others] = book.requested_by;
+  const list = (names) => names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+  return `Requested by ${first === "You" ? "you" : first}` +
+    (others.length ? ` · also added by ${list(others.map((n) => n === "You" ? "you" : n))}` : "");
+}
+function renderSharedBooks() {
+  const words = els.sharedSearch.value.toLocaleLowerCase().split(/\s+/).filter(Boolean);
+  const shown = sharedBooks.filter((b) => {
+    const text = [b.title, b.author, b.series, ...b.requested_by].join(" ").toLocaleLowerCase();
+    return words.every((w) => text.includes(w));
+  });
+  els.sharedCount.textContent = !sharedBooks.length ? "No books are shared yet." : !shown.length ? "No books match." : `${shown.length} ${shown.length === 1 ? "book" : "books"}`;
+  els.sharedResults.innerHTML = shown.map((b) => `
+    <div class="irc-result shared-book" data-shared-id="${escapeHtml(b.id)}">
+      <div class="shared-cover">${b.has_cover ? `<img src="/api/shared/${encodeURIComponent(b.id)}/cover" alt="" loading="lazy" decoding="async">` : ""}</div>
+      <div class="irc-result-main">
+        <div class="irc-title">${escapeHtml(b.title)}</div>
+        <div class="irc-meta">${escapeHtml([b.author, b.series && `${b.series}${b.series_index ? ` #${b.series_index}` : ""}`].filter(Boolean).join(" · "))}</div>
+        <div class="staging-note">${escapeHtml(sharedRequest(b))}</div>
+      </div>
+      ${b.in_library ? `<div class="shared-have">In your library</div>` : `<button type="button" class="btn" data-shared-add aria-label="Add ${escapeHtml(b.title)}">Add</button>`}
+    </div>`).join("");
+}
+async function askShared(ask) {
+  try { renderShared(await ask()); }
+  catch (e) {
+    els.sharedOff.classList.add("hidden");
+    els.sharedList.classList.add("hidden");
+    els.sharedProblem.textContent = `Couldn't load the shared books: ${e.message}`;
+    els.sharedProblem.classList.remove("hidden");
+  }
+}
+async function switchShared(button, on) {
+  button.disabled = true;
+  await askShared(() => api("/api/shared", { method: "POST", body: JSON.stringify({ on }) }));
+  button.disabled = false;
+}
+els.segShared.addEventListener("click", () => { setAddTab("shared"); askShared(() => api("/api/shared")); });
+els.sharedOn.addEventListener("click", () => switchShared(els.sharedOn, true));
+els.sharedStop.addEventListener("click", () => {
+  if (confirm("Turn off Shared?\n\nOthers no longer see your books, and you no longer see theirs. Books that were already added stay.")) switchShared(els.sharedStop, false);
+});
+els.sharedSearch.addEventListener("input", renderSharedBooks);
+els.sharedResults.addEventListener("click", async (e) => {
+  const button = e.target.closest("[data-shared-add]");
+  if (!button) return;
+  const book = sharedBooks.find((b) => b.id === button.closest("[data-shared-id]").dataset.sharedId);
+  button.disabled = true;
+  button.textContent = "Adding…";
+  try {
+    await api(`/api/shared/${encodeURIComponent(book.id)}/add`, { method: "POST", body: "{}" });
+    book.in_library = true;
+    book.requested_by.push("You");
+  } catch (e) {
+    if (e.data?.duplicate) book.in_library = true;
+    else alert("Couldn't add it: " + e.message);
+  }
+  renderSharedBooks();
+  // Through the usual address, so that the Android app hears of the new book.
+  try { setLibraryData(await api("/api/library")); renderSections(); } catch {}
+});
+
 function updateStagingTab(count) {
   els.segStaging.textContent = count ? `Staging (${count})` : "Staging";
 }
@@ -1405,6 +1501,7 @@ function stagingForm(item) {
         <div class="cover-candidates" data-cover-candidates></div>
       </div>
       ${clubPartners().length ? `<label class="staging-club"><input type="checkbox" data-book-club> Book club: also add to ${escapeHtml(clubPartners().map((m) => m.name).join(" & "))}'s library</label>` : ""}
+      ${HAS_SHARED ? `<label class="staging-club"><input type="checkbox" data-private> Keep private: don't show it in Shared</label>` : ""}
       <div class="row"><button type="button" class="btn primary" data-stage-import>Import</button></div>
     </div>`;
 }
@@ -1478,6 +1575,7 @@ function wireStagingForm(item, row) {
     const selected = form.querySelector("[data-cover-url].selected");
     if (selected) payload.cover_url = selected.dataset.coverUrl;
     if (form.querySelector("[data-book-club]")?.checked) payload.book_club = true;
+    if (form.querySelector("[data-private]")?.checked) payload.private = true;
     const send = () => api(`/api/staging/${encodeURIComponent(item.id)}/import`, { method: "POST", body: JSON.stringify(payload) });
     button.disabled = true;
     try {
@@ -3838,10 +3936,13 @@ els.refreshLibrary.addEventListener("click", async () => {
 // the "Add" tab (IRC search) is hidden but the Staging tab — for editing
 // metadata on files dropped into the staging folder manually — stays usable.
 let HAS_IRC = false;
+let HAS_SHARED = false; // several copies on this server, see shared.py
 async function loadIrcStatus() {
   try {
     const features = await api("/api/features");
     HAS_IRC = !!features.irc;
+    HAS_SHARED = !!features.shared;
+    els.segShared.classList.toggle("hidden", !HAS_SHARED);
     // Inside the Android app the sign-in belongs to the app's own settings.
     const inShell = !document.querySelector("#app-settings").classList.contains("hidden");
     document.querySelector("#account-actions").classList.toggle("hidden", !features.signed_in || inShell);

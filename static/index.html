@@ -148,6 +148,8 @@
       <div class="modal-body book-actions-body">
         <button type="button" id="book-action-reset" class="btn">Reset progress</button>
         <button type="button" id="book-action-device" class="btn hidden"></button>
+        <button type="button" id="book-action-private" class="btn hidden"></button>
+        <button type="button" id="book-action-private-series" class="btn hidden"></button>
         <button type="button" id="book-action-club" class="btn hidden"></button>
         <button type="button" id="book-action-club-again" class="btn hidden"></button>
         <div id="book-club-panel" class="book-club-panel hidden"></div>
@@ -159,9 +161,10 @@
   <div id="download-modal" class="modal hidden">
     <div class="modal-card wide">
       <div class="modal-head">
-        <div class="segmented" role="tablist" aria-label="Add or staging">
+        <div class="segmented" role="tablist" aria-label="Add, staging or shared">
           <button type="button" id="seg-add" class="active" role="tab" aria-selected="true" aria-controls="pane-add">Add</button>
           <button type="button" id="seg-staging" role="tab" aria-selected="false" aria-controls="pane-staging">Staging</button>
+          <button type="button" id="seg-shared" class="hidden" role="tab" aria-selected="false" aria-controls="pane-shared">Shared</button>
         </div>
         <button class="btn ghost" data-close-modal>Close</button>
       </div>
@@ -189,6 +192,21 @@
         </div>
         <div id="pane-staging" class="hidden" role="tabpanel" aria-labelledby="seg-staging">
           <div id="staging-results" class="results"></div>
+        </div>
+        <div id="pane-shared" class="hidden" role="tabpanel" aria-labelledby="seg-shared">
+          <div id="shared-off" class="hidden">
+            <h4>See every book on this server</h4>
+            <p>Turn this on to see the books that others here asked for, and add them to your library. They'll see your books too, and that you asked for them. Your places and journals stay yours.</p>
+            <p>To keep a book or a series to yourself, choose that in the book's options first.</p>
+            <button type="button" id="shared-on" class="btn primary">Turn on Shared</button>
+          </div>
+          <div id="shared-list" class="hidden">
+            <input id="shared-search" type="text" placeholder="Title, author or person" autocomplete="off" aria-label="Search shared books" />
+            <div id="shared-count" class="irc-meta" role="status"></div>
+            <div id="shared-results" class="results"></div>
+            <div class="row"><button type="button" id="shared-stop" class="btn ghost">Turn off Shared</button></div>
+          </div>
+          <div id="shared-problem" class="lib-empty hidden" role="status"></div>
         </div>
       </div>
     </div>
