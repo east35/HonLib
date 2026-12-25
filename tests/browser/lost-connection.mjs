@@ -66,13 +66,33 @@ async function runEngine(name, engine) {
     await page.locator(`#inprogress .series-card[title="${BOOK}"]`).click();
     await page.waitForFunction(() => { try { return document.querySelector("foliate-view").renderer.pages > 0; } catch { return false; } });
     await page.waitForTimeout(800);
-    const newer = (await post("/api/progress", { book_id: id, cfi: before.cfi, percent: 0.9 })).entry;
     await turnPage(page);
+    await page.locator("#reader-unsaved").waitFor({ state: "visible" });
+    await page.waitForTimeout(300);
+    const newer = (await post("/api/progress", { book_id: id, cfi: before.cfi, percent: 0.9 })).entry;
     down = false;
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await page.locator("#reader-unsaved").waitFor({ state: "hidden" });
     assert.ok((await saved(id)).last_opened >= newer.last_opened);
     assert.equal((await saved(id)).cfi, before.cfi, `${name}: an old place replaced a newer one`);
+
+    // Read after the other device, it is the newer one. The place it replaces
+    // was further on, so the reader can go back to it.
+    down = true;
+    await turnPage(page);
+    await page.locator("#reader-unsaved").waitFor({ state: "visible" });
+    down = false;
+    await post("/api/progress", { book_id: id, cfi: "epubcfi(/6/8!/4/4[three-p0],/1:0,/1:1)", percent: 0.9 });
+    await page.waitForTimeout(300);
+    down = true;
+    await turnPage(page);
+    await page.waitForTimeout(300);
+    down = false;
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await page.locator("#reader-unsaved").waitFor({ state: "hidden" });
+    assert.equal((await saved(id)).replaced?.percent, 0.9, `${name}: the later read lost, or the other place wasn't kept`);
+    await page.locator("#replaced-bar").waitFor({ state: "visible" });
+    assert.match(await page.locator("#replaced-bar").textContent(), /offline reading moved this book back from 90%/);
 
     // Journals: the last known ones stay, and a refused change isn't dropped.
     await page.keyboard.press("Escape");

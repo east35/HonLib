@@ -61,6 +61,12 @@ CONFIG_DIR = Path(os.environ.get("EBOOK_LIB_CONFIG_DIR") or Path.home() / ".eboo
 LIBRARY_FOLDER = os.environ.get("EBOOK_LIB_FOLDER") or str(Path.home() / "Books" / "ebooks-dl")
 STAGING_FOLDER = os.environ.get("EBOOK_LIB_STAGING") or str(Path.home() / "Books" / "staging")
 CONTAINER_MODE = os.environ.get("EBOOK_LIB_CONTAINER") == "1"
+# A copy for trying things out. It says so on every answer, the sign-in page
+# included, so that an app can tell before it sends anything. The test app talks
+# only to a test copy and the ordinary app never to one, which keeps places read
+# during a test out of a real library.
+TEST_COPY = os.environ.get("EBOOK_LIB_TEST_COPY") == "1"
+TEST_HEADER = "X-HonLib-Test"
 GOOGLE_BOOKS_API_KEY = os.environ.get("GOOGLE_BOOKS_API_KEY") or os.environ.get("EBOOK_LIB_GOOGLE_BOOKS_API_KEY") or ""
 GOOGLE_CSE_API_KEY = os.environ.get("GOOGLE_CSE_API_KEY") or os.environ.get("EBOOK_LIB_GOOGLE_CSE_API_KEY") or ""
 GOOGLE_CSE_CX = os.environ.get("GOOGLE_CSE_CX") or os.environ.get("EBOOK_LIB_GOOGLE_CSE_CX") or ""
@@ -141,15 +147,17 @@ def _security_headers(response):
         "Permissions-Policy",
         "camera=(), geolocation=(), microphone=()",
     )
+    if TEST_COPY:
+        response.headers[TEST_HEADER] = "1"
     return response
 
 
-ACCESS_HTML = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>HonLib — sign in</title><style>:root{--bg:#fff;--fg:#000}@media(prefers-color-scheme:dark){:root{--bg:#000;--fg:#fff}}*{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}.wrap{min-height:100%;display:flex;align-items:center;justify-content:center;padding:24px}form{width:100%;max-width:320px;border:2px solid var(--fg);padding:24px;display:flex;flex-direction:column;gap:14px}h1{margin:0;font-size:22px}input{background:var(--bg);color:var(--fg);border:2px solid var(--fg);padding:12px 14px;font-size:16px}button{background:var(--fg);color:var(--bg);border:2px solid var(--fg);padding:12px 14px;font-size:15px;font-weight:700;cursor:pointer}.err{font-size:13px;font-weight:700}p{margin:0}a{color:inherit}</style></head><body><div class="wrap"><form method="post" action="{{ action }}"><h1>HonLib</h1><p>{{ message }}</p>{% if show_user %}<input name="username" type="text" placeholder="Username" autocomplete="username" autofocus>{% endif %}{% if ask_current %}<input name="{{ 'current' if ask_new else 'password' }}" type="password" placeholder="{{ 'Current password' if ask_new else 'Password' }}" aria-label="{{ 'Current password' if ask_new else 'Password' }}" autocomplete="current-password" required {% if not show_user %}autofocus{% endif %}>{% endif %}{% if ask_new %}<input name="new" type="password" placeholder="New password" aria-label="New password" autocomplete="new-password" minlength="{{ min_length }}" required {% if not ask_current %}autofocus{% endif %}><input name="again" type="password" placeholder="New password again" aria-label="New password again" autocomplete="new-password" required>{% endif %}{% if error %}<div class="err" role="alert">{{ error }}</div>{% endif %}<button type="submit">{{ button }}</button>{% if ask_current and ask_new %}<a href="/">Back to library</a>{% endif %}</form></div>{% if signed_out %}<script src="/signed-out.js"></script>{% endif %}</body></html>"""
+ACCESS_HTML = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{{ name }} — sign in</title><style>:root{--bg:#fff;--fg:#000}@media(prefers-color-scheme:dark){:root{--bg:#000;--fg:#fff}}*{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}.wrap{min-height:100%;display:flex;align-items:center;justify-content:center;padding:24px}form{width:100%;max-width:320px;border:2px solid var(--fg);padding:24px;display:flex;flex-direction:column;gap:14px}h1{margin:0;font-size:22px}input{background:var(--bg);color:var(--fg);border:2px solid var(--fg);padding:12px 14px;font-size:16px}button{background:var(--fg);color:var(--bg);border:2px solid var(--fg);padding:12px 14px;font-size:15px;font-weight:700;cursor:pointer}.err{font-size:13px;font-weight:700}p{margin:0}a{color:inherit}</style></head><body><div class="wrap"><form method="post" action="{{ action }}"><h1>{{ name }}</h1><p>{{ message }}</p>{% if show_user %}<input name="username" type="text" placeholder="Username" autocomplete="username" autofocus>{% endif %}{% if ask_current %}<input name="{{ 'current' if ask_new else 'password' }}" type="password" placeholder="{{ 'Current password' if ask_new else 'Password' }}" aria-label="{{ 'Current password' if ask_new else 'Password' }}" autocomplete="current-password" required {% if not show_user %}autofocus{% endif %}>{% endif %}{% if ask_new %}<input name="new" type="password" placeholder="New password" aria-label="New password" autocomplete="new-password" minlength="{{ min_length }}" required {% if not ask_current %}autofocus{% endif %}><input name="again" type="password" placeholder="New password again" aria-label="New password again" autocomplete="new-password" required>{% endif %}{% if error %}<div class="err" role="alert">{{ error }}</div>{% endif %}<button type="submit">{{ button }}</button>{% if ask_current and ask_new %}<a href="/">Back to library</a>{% endif %}</form></div>{% if signed_out %}<script src="/signed-out.js"></script>{% endif %}</body></html>"""
 
 
 def _access_page(action, message, button, *, error="", status=200, wait=0, **fields):
     response = app.make_response(render_template_string(
-        ACCESS_HTML, action=action, message=message, button=button, error=error,
+        ACCESS_HTML, name="HonLib Test" if TEST_COPY else "HonLib", action=action, message=message, button=button, error=error,
         min_length=access_control.MIN_PASSWORD, signed_out=action == "/login", **fields))
     response.status_code = 429 if wait else status
     if wait:
@@ -909,7 +917,7 @@ def post_progress():
         return jsonify({"ok": False, "error": "book_id required"}), 400
     result = progress.update_book_progress(
         book_id, cfi=data.get("cfi"), percent=data.get("percent"), base=data.get("base"),
-        first=data.get("first") is True,
+        first=data.get("first") is True, age=data.get("age"),
     )
     if result.get("stale"):
         return jsonify({"ok": False, "stale": True, "book_id": book_id, "entry": result["entry"]}), 409
@@ -1244,12 +1252,19 @@ def import_staged_book(staging_id):
         return jsonify({"ok": False, "error": _write_problem(e) or str(e)}), 500
 
 
+def _library_answer(books):
+    answer = {"folder": current_library_folder(), "books": books, "groups": library.group_books(books)}
+    if TEST_COPY:
+        answer["test"] = True
+    return jsonify(answer)
+
+
 @app.route("/api/library")
 def list_library():
     if not _club_collect():
         _club_publish()
     books = _add_places(library.scan_library(current_library_folder(), use_cache=True))
-    return jsonify({"folder": current_library_folder(), "books": books, "groups": library.group_books(books)})
+    return _library_answer(books)
 
 
 @app.route("/api/library/refresh", methods=["POST"])
@@ -1257,7 +1272,7 @@ def refresh_library():
     _club_collect()
     books = _add_places(library.refresh_library(current_library_folder()))
     _club_publish(books)
-    return jsonify({"folder": current_library_folder(), "books": books, "groups": library.group_books(books)})
+    return _library_answer(books)
 
 
 @app.route("/api/book/<book_id>/delete", methods=["POST"])

@@ -378,3 +378,7 @@ body.journal-open{overflow:hidden}
 .reader-problem{max-width:420px;padding:24px;text-align:center}
 .reader-problem p{margin:0 0 16px}
 .reader-problem .row{justify-content:center}
+
+/* A test copy: a mark that also shows without color, on e-ink. */
+.test-copy .topbar{border-bottom:8px dashed var(--fg)}
+.test-copy .brand h1{background:var(--fg);color:var(--bg);padding:2px 12px}

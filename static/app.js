@@ -20,7 +20,7 @@ const els = {
   recoveryNotice: $("#recovery-notice"), recoveryNoticeMessage: $("#recovery-notice-message"), recoveryNoticeDismiss: $("#recovery-notice-dismiss"),
   readerUnsaved: $("#reader-unsaved"),
   openMenu: $("#open-menu"), drawer: $("#drawer"), libSearch: $("#lib-search"), viewToggle: $("#view-toggle"), sortToggle: $("#sort-toggle"), sortDir: $("#sort-dir"), filterAuthor: $("#filter-author"), filterSeries: $("#filter-series"), clearFilters: $("#clear-filters"), libFont: $("#lib-font"),
-  bookActionsModal: $("#book-actions-modal"), bookActionsTitle: $("#book-actions-title"), bookActionReset: $("#book-action-reset"), bookActionDelete: $("#book-action-delete"),
+  bookActionsModal: $("#book-actions-modal"), bookActionsTitle: $("#book-actions-title"), bookActionReset: $("#book-action-reset"), bookActionDevice: $("#book-action-device"), bookActionDelete: $("#book-action-delete"),
   clubPageReaders: $("#club-page-readers"),
   reader: $("#reader"), viewer: $("#epub-viewer"), readerLoading: $("#reader-loading"), readerClose: $("#reader-close"), tocView: $("#toc-view"), tocList: $("#toc-list"), tocLocation: $("#toc-location"), tocBack: $("#toc-back"), tocToggle: $("#toc-toggle"), tocContentsTab: $("#toc-contents-tab"), tocBookmarksTab: $("#toc-bookmarks-tab"), bookmarksList: $("#bookmarks-list"), bookmarkToggle: $("#bookmark-toggle"), readerTheme: $("#reader-theme"), readerFullscreen: $("#reader-fullscreen"), readerSpread: $("#reader-spread"), readerColumns: $("#reader-columns"), readerProgressToggle: $("#reader-progress-toggle"), readerProgress: $("#reader-progress"), readerProgressTrack: $("#reader-progress-track"), readerProgressFill: $("#reader-progress-fill"), readerProgressSegments: $("#reader-progress-segments"), readerProgressLabel: $("#reader-progress-label"), readerProgressCycle: $("#reader-progress-cycle"), sizeToggle: $("#reader-size"), readerFonts: $("#reader-fonts"), readerRefresh: $("#reader-refresh"), readerRefreshPanel: $("#reader-refresh-panel"), readerRefreshSlider: $("#reader-refresh-slider"), readerRefreshValue: $("#reader-refresh-value"), readerCollapse: $("#reader-collapse"), dictPopover: $("#dict-popover"), passageSheet: $("#passage-sheet"), tocPassagesTab: $("#toc-passages-tab"), passagesPanel: $("#passages-panel"), passagesList: $("#passages-list"), passagesScopeBook: $("#passages-scope-book"), passagesScopeJournal: $("#passages-scope-journal"), passagesSearch: $("#passages-search"), passagesTag: $("#passages-tag"), visitBar: $("#visit-bar"), visitLabel: $("#visit-label"), visitBack: $("#visit-back"), visitPlace: $("#visit-place"), hitLeft: $("#reader-hit-left"), hitCenter: $("#reader-hit-center"), hitRight: $("#reader-hit-right"), hitBack: $("#reader-hit-back"), hitMenu: $("#reader-hit-menu"),
 };
@@ -301,6 +301,7 @@ const LAST_PROGRESS_KEY = "ebook-library.lastProgress";
 // own }. Written before each save is sent and cleared by its answer, so a page
 // read without a connection is still here after a reload. `own` is the CFIs
 // sent since the last answer: a save can arrive and only its answer get lost.
+// `at` is when it was read, on this device's clock.
 const PENDING_PLACES_KEY = "ebook-library.pendingPlaces";
 function readStored(key) {
   try { const value = JSON.parse(localStorage.getItem(key) || "{}"); return value && typeof value === "object" ? value : {}; } catch { return {}; }
@@ -358,7 +359,7 @@ async function saveBookProgress(book, cfi, percent) {
   // that is a step behind will echo back at us.
   noteOwnWrite(book.id, cfi);
   const waiting = pendingPlaces[book.id];
-  setPending(book.id, { ...baseFor(book.id), cfi, percent, own: [...(waiting?.own || []), cfi].slice(-OWN_WRITE_MEMORY) });
+  setPending(book.id, { ...baseFor(book.id), cfi, percent, at: Date.now(), own: [...(waiting?.own || []), cfi].slice(-OWN_WRITE_MEMORY) });
   return queueSend(book.id);
 }
 // What this device last knew of the server's place, for the staleness check:
@@ -386,6 +387,9 @@ async function sendPlace(bookId, retried = false) {
   const current = () => pendingPlaces[bookId] === place;
   // Tokens move on while saves queue up; use the newest one this session has.
   const known = progressBases.has(bookId) ? baseFor(bookId) : { base: place.base || null, first: !!place.first };
+  // A place that couldn't be sent when it was read says how long it waited, so
+  // that the server can tell which of two places was read last.
+  if (unsavedPlaces.has(bookId) && place.at) known.age = (Date.now() - place.at) / 1000;
   const failed = () => { if (pendingPlaces[bookId]) unsavedPlaces.add(bookId); updateUnsaved(); };
   let res, data;
   try {
@@ -410,6 +414,7 @@ async function sendPlace(bookId, retried = false) {
       setPending(bookId, null);
       progress.books[bookId] = entry;
       if (currentBook?.id === bookId && !own) await resyncReaderTo(entry);
+      updateReplacedBar();
     }
     updateUnsaved();
     return;
@@ -524,9 +529,18 @@ function showLibraryError(message, e) {
 }
 
 function setLibraryData(res) {
+  if (res.test) markTestCopy();
   if (libraryFailed) { libraryFailed = false; renderSyncNotice(); }
   allBooks = (res.books || []).map((b) => ({ ...b, ...(progress.books[b.id] || {}) }));
   populateFilters();
+}
+
+// A copy for trying things out must never pass for the real library. Only ever
+// switched on: an answer without the mark isn't proof of the opposite.
+function markTestCopy() {
+  document.body.classList.add("test-copy");
+  document.title = "HonLib Test";
+  document.querySelector(".brand h1").textContent = "HonLib Test";
 }
 
 function bookKind(b) { return isFinished(b) ? "complete" : isInProgress(b) ? "inprogress" : "library"; }
@@ -967,9 +981,14 @@ function openBookActions(book, mode = "maintenance") {
   bookActionsMode = mode;
   els.bookActionsTitle.textContent = book.title;
   els.bookActionReset.textContent = mode === "unread" ? "Read" : "Reset progress";
-  els.bookActionDelete.textContent = mode === "unread" ? "Remove" : "Delete book";
+  // Next to "Remove from this device", "Remove" would be too easy to mistake.
+  els.bookActionDelete.textContent = book.kept !== undefined ? "Delete from HonLib" : mode === "unread" ? "Remove" : "Delete book";
   els.bookActionReset.disabled = false;
   els.bookActionDelete.disabled = false;
+  // Only the Android app says whether it keeps a book on the device.
+  els.bookActionDevice.classList.toggle("hidden", book.kept === undefined);
+  els.bookActionDevice.textContent = book.kept ? "Remove from this device" : "Keep on this device";
+  els.bookActionDevice.disabled = false;
   renderClubPanel(book);
   renderClubAction(book);
   // Focus the title, not a button: a focused first button gets the browser's
@@ -983,6 +1002,20 @@ function closeBookActions() {
 }
 els.bookActionsModal.addEventListener("click", (e) => {
   if (e.target === els.bookActionsModal || e.target.hasAttribute("data-close-book-actions")) closeBookActions();
+});
+els.bookActionDevice.addEventListener("click", async () => {
+  const book = bookActionsBook;
+  if (!book) return;
+  els.bookActionDevice.disabled = true;
+  try {
+    const { kept } = await api(`/api/device/book/${encodeURIComponent(book.id)}`, { method: "POST", body: JSON.stringify({ keep: !book.kept }) });
+    for (const b of allBooks) if (b.id === book.id) b.kept = kept;
+    renderSections();
+    closeBookActions();
+  } catch (e) {
+    alert("Couldn't change that: " + e.message);
+    els.bookActionDevice.disabled = false;
+  }
 });
 els.bookActionReset.addEventListener("click", async () => {
   const book = bookActionsBook;

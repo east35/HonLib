@@ -364,6 +364,25 @@ def is_valid_epub(path):
         return False
 
 
+_file_hashes = {}  # path -> ((size, mtime_ns), sha256)
+
+
+def _file_facts(path):
+    """Size and contents hash of a book's file. A device that keeps its own
+    copies tells by them what is new, what was only renamed and whether a
+    download arrived whole. Read again only when the file changed."""
+    try:
+        st = path.stat()
+        stamp = (st.st_size, st.st_mtime_ns)
+        known = _file_hashes.get(str(path))
+        if not known or known[0] != stamp:
+            with path.open("rb") as f:
+                known = _file_hashes[str(path)] = (stamp, hashlib.file_digest(f, "sha256").hexdigest())
+        return {"size": st.st_size, "sha256": known[1]}
+    except OSError:
+        return {}
+
+
 def _scan_library_uncached(root):
     root = Path(root).resolve()
     if not root.is_dir():
@@ -379,6 +398,7 @@ def _scan_library_uncached(root):
         books.append({
             "id": book_id,
             "key": book_key_for(meta),
+            **_file_facts(path),
             "path": rel,
             "filename": path.name,
             # Staging makes its final metadata/cover edit immediately before
