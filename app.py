@@ -85,10 +85,18 @@ access = access_control.Access(
 signin_throttle = access_control.Throttle()
 sync_throttle = access_control.Throttle()
 COOKIE_SECURE = os.environ.get("EBOOK_LIB_COOKIE_SECURE") == "1"
+VISITOR_HEADER = (os.environ.get("EBOOK_LIB_VISITOR_HEADER") or "").strip()
 CROSSPOINT_SYNC_USERNAME = os.environ.get("EBOOK_LIB_CROSSPOINT_SYNC_USERNAME") or ""
 CROSSPOINT_SYNC_PASSWORD = os.environ.get("EBOOK_LIB_CROSSPOINT_SYNC_PASSWORD") or ""
 PUBLIC_PATHS = {"/login", "/signed-out.js", "/style.css", "/manifest.webmanifest", "/sw.js", "/favicon.ico"}
 PUBLIC_PREFIXES = ("/img/", "/vendor/")
+
+
+def _visitor():
+    """Whose guesses these are: the address a proxy reports, when a setting
+    names the header it does that in, else the one that connected."""
+    reported = request.headers.get(VISITOR_HEADER, "") if VISITOR_HEADER else ""
+    return access_control.reported_address(reported) or request.remote_addr
 
 
 def _load_secret_key():
@@ -207,7 +215,7 @@ def _crosspoint_sync_refusal():
     denied = jsonify({"code": 2001, "message": "Unauthorized"}), 401
     if not CROSSPOINT_SYNC_USERNAME or not CROSSPOINT_SYNC_PASSWORD:
         return denied
-    wait = sync_throttle.attempt(request.remote_addr)
+    wait = sync_throttle.attempt(_visitor())
     if wait:
         return jsonify({"code": 2001, "message": access_control.wait_text(wait)}), 429, {"Retry-After": str(wait)}
     expected_key = hashlib.md5(CROSSPOINT_SYNC_PASSWORD.encode("utf-8")).hexdigest()
@@ -215,7 +223,7 @@ def _crosspoint_sync_refusal():
     key_ok = hmac.compare_digest(request.headers.get("x-auth-key", "").encode(), expected_key.encode())
     if not (user_ok and key_ok):
         return denied
-    sync_throttle.passed(request.remote_addr)
+    sync_throttle.passed(_visitor())
     return None
 
 
@@ -311,11 +319,11 @@ def login():
         return _access_page("/login", message, "Sign in", status=503, **page, error=(
             "The file holding the password can't be read. Set EBOOK_LIB_PASSWORD and restart HonLib."))
     if request.method == "POST":
-        wait = signin_throttle.attempt(request.remote_addr)
+        wait = signin_throttle.attempt(_visitor())
         if wait:
             return _access_page("/login", message, "Sign in", wait=wait, error=access_control.wait_text(wait), **page)
         if access.check(request.form.get("username", ""), request.form.get("password", "")):
-            signin_throttle.passed(request.remote_addr)
+            signin_throttle.passed(_visitor())
             _sign_in()
             return redirect("/")
         return _access_page("/login", message, "Sign in", error="Incorrect credentials.", **page)
@@ -346,13 +354,13 @@ def change_password():
     fields = {"ask_current": True, "ask_new": True}
     error = ""
     if request.method == "POST":
-        wait = signin_throttle.attempt(request.remote_addr)
+        wait = signin_throttle.attempt(_visitor())
         if wait:
             return _access_page("/password", message, "Change password", wait=wait, error=access_control.wait_text(wait), **fields)
         if not access.check("", request.form.get("current", "")):
             error = "The current password is wrong."
         else:
-            signin_throttle.passed(request.remote_addr)
+            signin_throttle.passed(_visitor())
             new, error = _new_password()
         if not error:
             try:

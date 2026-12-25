@@ -148,6 +148,33 @@ class ThrottleTests(AccessCase):
         self.assertIn(b"Try again in", refused.data)
         self.assertIn("Retry-After", refused.headers)
 
+    def guess(self, password="no", **headers):
+        names = {"cf": "CF-Connecting-IP", "xff": "X-Forwarded-For"}
+        return self.client().post("/login", data={"password": password},
+                                  headers={names[k]: v for k, v in headers.items()}).status_code
+
+    def test_behind_a_proxy_one_visitors_guesses_dont_make_another_wait(self):
+        self.use(password=GOOD)
+        with patch.object(app, "VISITOR_HEADER", "CF-Connecting-IP"):
+            codes = [self.guess(cf="203.0.113.9") for _ in range(access.Throttle.FREE + 1)]
+            self.assertEqual(codes, [200] * access.Throttle.FREE + [429])
+            self.assertEqual(self.guess(GOOD, cf="198.51.100.7"), 302)
+            self.assertEqual(self.guess(GOOD, cf="203.0.113.9"), 429)
+
+    def test_a_visitor_cant_get_more_guesses_by_making_up_an_address(self):
+        self.use(password=GOOD)
+        made_up = [f"192.0.2.{n}" for n in range(access.Throttle.FREE + 1)]
+        # No setting: the header is ignored.
+        self.assertEqual([self.guess(cf=a) for a in made_up][-1], 429)
+        # A proxy that adds to the list: only its own entry, the last, counts.
+        app.signin_throttle = access.Throttle()
+        with patch.object(app, "VISITOR_HEADER", "X-Forwarded-For"):
+            self.assertEqual([self.guess(xff=f"{a}, 203.0.113.9") for a in made_up][-1], 429)
+        # Nonsense counts as the address that connected.
+        app.signin_throttle = access.Throttle()
+        with patch.object(app, "VISITOR_HEADER", "CF-Connecting-IP"):
+            self.assertEqual([self.guess(cf=f"nobody{n}") for n in range(len(made_up))][-1], 429)
+
     def test_a_right_password_clears_the_count(self):
         self.use(password=GOOD)
         for _ in range(3):

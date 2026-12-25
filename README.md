@@ -248,6 +248,7 @@ every change. The most common ones:
 | `EBOOK_LIB_USERNAME`      | _(empty)_        | Optional username for login                      |
 | `EBOOK_LIB_NO_PASSWORD`   | _(empty)_        | Set to `1` to run a new copy without a password (trusted network only) |
 | `EBOOK_LIB_COOKIE_SECURE` | _(empty)_        | Set to `1` only when served entirely over HTTPS  |
+| `EBOOK_LIB_VISITOR_HEADER` | _(empty)_       | Behind a reverse proxy, the header that holds the visitor's address; see below |
 | `EBOOK_LIB_CROSSPOINT_SYNC_USERNAME` | _(empty)_ | XTEINK sync username; enable with a separate sync password |
 | `EBOOK_LIB_CROSSPOINT_SYNC_PASSWORD` | _(empty)_ | XTEINK sync password; never reuse your HonLib login password |
 | `EBOOK_LIB_CLUB_DIR`      | _(empty)_        | Shared book club folder on the host; see below   |
@@ -278,6 +279,10 @@ password it still has none. Set `EBOOK_LIB_PASSWORD` before exposing it beyond
 your home network. Only set `EBOOK_LIB_COOKIE_SECURE=1` when every entry point
 is HTTPS (e.g. behind a reverse proxy with TLS). Behind a reverse proxy all
 visitors share one address, so they also share the wait after wrong passwords.
+To tell them apart, set `EBOOK_LIB_VISITOR_HEADER` to the header the proxy puts
+the visitor's address in: `CF-Connecting-IP` for a Cloudflare tunnel,
+`X-Forwarded-For` for most others. Do this only when the proxy is the one way
+in, because anyone who gets around it could make the header up.
 
 ### XTEINK CrossPoint progress test
 
