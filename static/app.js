@@ -9,7 +9,7 @@ const els = {
   openDownload: $("#open-download"), downloadModal: $("#download-modal"),
   refreshLibrary: $("#refresh-library"),
   ircQuery: $("#irc-query"), ircSearch: $("#irc-search"), ircLog: $("#irc-log"), ircResults: $("#irc-results"), stagingResults: $("#staging-results"), addIcon: $("#add-icon"),
-  ircStop: $("#irc-stop"), siteUrl: $("#site-url"), siteDownload: $("#site-download"), siteStop: $("#site-stop"), siteLog: $("#site-log"),
+  ircStop: $("#irc-stop"),
   uploadFiles: $("#upload-files"), uploadChoose: $("#upload-choose"), uploadStatus: $("#upload-status"),
   replacedBar: $("#replaced-bar"), replacedLabel: $("#replaced-label"), replacedBack: $("#replaced-back"), replacedKeep: $("#replaced-keep"),
   segClub: $("#seg-club"), paneClub: $("#pane-club"), clubEmpty: $("#club-empty"), clubOffers: $("#club-offers"),
@@ -1724,19 +1724,6 @@ els.segAdd.addEventListener("click", () => setAddTab("add"));
 els.segStaging.addEventListener("click", () => setAddTab("staging"));
 
 els.ircStop.addEventListener("click", () => stopJobs(els.ircStop));
-els.siteStop.addEventListener("click", () => stopJobs(els.siteStop));
-els.siteDownload.addEventListener("click", async () => {
-  const url = els.siteUrl.value.trim();
-  if (!url) { els.siteUrl.focus(); return; }
-  els.siteLog.textContent = ""; els.siteLog.classList.remove("hidden");
-  try {
-    const res = await api("/api/download", { method: "POST", body: JSON.stringify({ url }) });
-    followJob(res.job_id, els.siteLog, els.siteStop, async (done) => {
-      await loadStaging();
-      if (done.success) { els.siteUrl.value = ""; els.siteLog.classList.add("hidden"); setAddTab("staging"); }
-    });
-  } catch (e) { appendLog(els.siteLog, `ERROR: ${e.message}`); }
-});
 els.uploadChoose.addEventListener("click", () => els.uploadFiles.click());
 els.uploadFiles.addEventListener("change", async () => {
   const files = [...els.uploadFiles.files];

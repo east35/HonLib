@@ -29,7 +29,6 @@ import shelving
 import crosspoint_sync
 from shelving import folder_key as _folder_key, library_dir_for as _library_dir_for, safe_name as _safe_name
 import web_bundle
-from acquisition.sites import find_site
 
 IRC_CLIENT_METHODS = ("status", "search", "download", "start_background")
 
@@ -676,24 +675,6 @@ def _cover_response(url):
     return resp
 
 
-def run_url_download(jid, url):
-    try:
-        site = find_site(url)
-        if not site:
-            raise ValueError("Only addresses that start with https://standardebooks.org work here")
-        Path(current_staging_folder()).mkdir(parents=True, exist_ok=True)
-        dest = site.download(url, current_staging_folder(), log=lambda line: job_log(jid, line), stop=lambda: job_should_stop(jid))
-        if not library.is_valid_epub(dest):
-            try:
-                Path(dest).unlink()
-            except Exception:
-                pass
-            raise ValueError("Downloaded file is not a valid EPUB")
-        finish_job(jid, True, result={"path": str(dest)})
-    except Exception as e:
-        finish_job(jid, False, _write_problem(e) or str(e))
-
-
 def run_irc_search(jid, query):
     try:
         result = irc.client.search(query, log=lambda line: job_log(jid, line), stop=lambda: job_should_stop(jid))
@@ -1045,19 +1026,6 @@ def journal_export(doc_id):
     )
     resp.headers["Cache-Control"] = "no-store"
     return resp
-
-
-@app.route("/api/download", methods=["POST"])
-def start_url_download():
-    if not request.is_json:
-        return jsonify({"ok": False, "error": "JSON request required"}), 415
-    data = request.get_json(silent=True) or {}
-    url = (data.get("url") or "").strip()
-    if not url:
-        return jsonify({"ok": False, "error": "Missing URL"}), 400
-    jid = new_job("url-download")
-    threading.Thread(target=run_url_download, args=(jid, url), daemon=True).start()
-    return jsonify({"ok": True, "job_id": jid})
 
 
 @app.route("/api/jobs/<jid>")

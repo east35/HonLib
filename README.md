@@ -86,9 +86,8 @@ reader behavior consistent.
 
 - **Library** — cover grid or table view, search, sort, filter, and permanently
   delete unwanted EPUBs without visiting the NAS filesystem.
-- **Add books** — upload EPUBs from any device, or give the address of a book on
-  [Standard Ebooks](https://standardebooks.org). They wait in staging, where you
-  can correct the details and cover before importing.
+- **Add books** — upload EPUBs from any device. They wait in staging, where you can
+  correct the details and cover before importing.
 - **Reader** — paginated reading with adjustable fonts (incl. dyslexia-friendly
   faces like Atkinson Hyperlegible), light and dark themes tuned for e-ink, and tap-a-word dictionary lookups.
 - **Progress sync** — your place in each book follows you between devices.
@@ -148,9 +147,8 @@ book, as long as the library doesn't hold a second copy of it.
 
 ### Adding books
 
-**+** at the top of the library takes EPUB files from the device you're on, or
-the address of a book on Standard Ebooks. New books go to **Staging**. There you
-can correct the title, author, series and cover, then import the book or discard
+**+** at the top of the library takes EPUB files from the device you're on.
+New books go to **Staging**. There you can correct the title, author, series and cover, then import the book or discard
 it. HonLib asks first when you already have that book. You can also copy files
 straight into the books folder and tap refresh.
 
