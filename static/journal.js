@@ -551,23 +551,25 @@ export function mountJournalsTool(el, passageId) {
   return { commit() {} };
 }
 
+export async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch {}
+  // Clipboard API needs a secure context; a LAN address over http isn't one.
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.setAttribute("readonly", "");
+  area.style.cssText = "position:fixed;left:-9999px;top:0";
+  document.body.appendChild(area);
+  area.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch {}
+  area.remove();
+  return ok;
+}
 const COPY_LABEL = "Add to clipboard";
 async function copyPassage(p, button) {
   const s = p.source || {};
   const text = `“${p.text}”${s.title ? `\n— ${s.title}${s.author ? `, ${s.author}` : ""}` : ""}`;
-  let ok = false;
-  try { await navigator.clipboard.writeText(text); ok = true; }
-  catch {
-    // Clipboard API needs a secure context; a LAN address over http isn't one.
-    const area = document.createElement("textarea");
-    area.value = text;
-    area.setAttribute("readonly", "");
-    area.style.cssText = "position:fixed;left:-9999px;top:0";
-    document.body.appendChild(area);
-    area.select();
-    try { ok = document.execCommand("copy"); } catch {}
-    area.remove();
-  }
+  const ok = await copyText(text);
   // Said where it was asked, then the menu is put away.
   button.textContent = ok ? "Added to clipboard" : "Couldn't copy";
   setTimeout(() => {

@@ -23,6 +23,7 @@ import club
 import covers
 import journal
 import library
+import opds
 import progress
 import shared
 import shelving
@@ -199,6 +200,8 @@ def _new_password():
 def _require_auth():
     if request.path in ("/users/auth", "/syncs/progress") or request.path.startswith("/syncs/progress/"):
         return None  # These routes check their own device credentials.
+    if request.path == "/opds" or request.path.startswith("/opds/"):
+        return _catalog_refusal()
     if not access.enabled or _signed_in():
         return None
     p = request.path
@@ -222,6 +225,32 @@ def _crosspoint_sync_refusal():
     key_ok = hmac.compare_digest(request.headers.get("x-auth-key", "").encode(), expected_key.encode())
     if not (user_ok and key_ok):
         return denied
+    sync_throttle.passed(_visitor())
+    return None
+
+
+def _catalog_refusal():
+    """None when an e-reader may browse the catalog, else the answer. The same
+    user name and password as its sync, sent the way catalogs ask for them."""
+    def refused(message, status, **headers):
+        response = app.response_class(message, status, headers, mimetype="text/plain")
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    if not CROSSPOINT_SYNC_USERNAME or not CROSSPOINT_SYNC_PASSWORD:
+        return refused("The e-reader catalog is off.", 404)
+    challenge = {"WWW-Authenticate": 'Basic realm="HonLib", charset="UTF-8"'}
+    given = request.authorization
+    if given is None or given.type != "basic":
+        # An e-reader asks once without a password to learn that it needs one.
+        return refused("Sign in with the e-reader user name and password.", 401, **challenge)
+    wait = sync_throttle.attempt(_visitor())
+    if wait:
+        return refused(access_control.wait_text(wait), 429, **{"Retry-After": str(wait)})
+    user_ok = hmac.compare_digest((given.username or "").encode(), CROSSPOINT_SYNC_USERNAME.encode())
+    password_ok = hmac.compare_digest((given.password or "").encode(), CROSSPOINT_SYNC_PASSWORD.encode())
+    if not (user_ok and password_ok):
+        return refused("Wrong user name or password.", 401, **challenge)
     sync_throttle.passed(_visitor())
     return None
 
@@ -1319,6 +1348,102 @@ def book_cover(book_id):
     resp.set_etag(etag)
     resp.headers["Cache-Control"] = "public, max-age=604800"
     return resp
+
+
+# ---- Catalog for e-readers ---------------------------------------------------
+# _require_auth has already checked the e-reader's user name and password.
+
+def _catalog_books():
+    return library.scan_library(current_library_folder(), use_cache=True)
+
+
+def _catalog_page(content, kind):
+    response = app.response_class(content, content_type=f"{kind};charset=utf-8")
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+def _page_number():
+    return request.args.get("page", 1, type=int)
+
+
+@app.route("/opds", strict_slashes=False)
+def catalog():
+    return _catalog_page(opds.root(_catalog_books()), opds.NAVIGATION)
+
+
+@app.route("/opds/new")
+def catalog_new():
+    return _catalog_page(opds.book_list(opds.newest(_catalog_books()), "/opds/new", "Recently added", _page_number()), opds.ACQUISITION)
+
+
+@app.route("/opds/titles")
+def catalog_titles():
+    return _catalog_page(opds.book_list(opds.by_title(_catalog_books()), "/opds/titles", "Titles", _page_number()), opds.ACQUISITION)
+
+
+def _catalog_shelves(path, title, shelves, books_on):
+    books, key = _catalog_books(), request.args.get("name", "")
+    known = shelves(books)
+    if not key:
+        return _catalog_page(opds.shelf_list(books, known, path, title, _page_number()), opds.NAVIGATION)
+    name = next((name for k, name, _ in known if k == key), None)
+    if name is None:
+        abort(404)
+    return _catalog_page(opds.book_list(books_on(books, key), path, name, _page_number(), name=key), opds.ACQUISITION)
+
+
+@app.route("/opds/authors")
+def catalog_authors():
+    return _catalog_shelves("/opds/authors", "Authors", opds.authors, opds.by_author)
+
+
+@app.route("/opds/series")
+def catalog_series():
+    return _catalog_shelves("/opds/series", "Series", opds.series, opds.in_series)
+
+
+@app.route("/opds/search")
+def catalog_search():
+    query = request.args.get("q", "").strip()[:200]
+    found = opds.search(_catalog_books(), query)
+    return _catalog_page(opds.book_list(found, "/opds/search", f"Search: {query}", _page_number(), q=query), opds.ACQUISITION)
+
+
+@app.route("/opds/book/<book_id>.epub")
+def catalog_book(book_id):
+    try:
+        path, _ = _book_path_by_id(book_id)
+    except (FileNotFoundError, ValueError):
+        abort(404)
+    response = send_file(path, mimetype="application/epub+zip", as_attachment=True, download_name=path.name)
+    response.headers["Cache-Control"] = "private, no-cache"
+    return response
+
+
+@app.route("/opds/cover/<book_id>")
+def catalog_cover(book_id):
+    try:
+        path, _ = _book_path_by_id(book_id)
+        content, _, _ = library.cover_thumbnail(path, CONFIG_DIR / "cover-cache")
+        content = opds.plain_jpeg(content)
+    except Exception:
+        abort(404)
+    response = app.response_class(content, mimetype="image/jpeg")
+    response.headers["Cache-Control"] = "private, max-age=604800"
+    return response
+
+
+@app.route("/api/e-reader")
+def e_reader():
+    """What to type on an e-reader. Never the password."""
+    on = bool(CROSSPOINT_SYNC_USERNAME and CROSSPOINT_SYNC_PASSWORD)
+    # Behind a proxy the request itself may arrive over plain HTTP.
+    secure = COOKIE_SECURE or request.is_secure or request.headers.get("X-Forwarded-Proto") == "https"
+    response = jsonify({"on": on, "username": CROSSPOINT_SYNC_USERNAME if on else "",
+                        "address": f"{'https' if secure else 'http'}://{request.host}"})
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 # ---- Shared ----------------------------------------------------------------

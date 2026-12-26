@@ -1,7 +1,7 @@
 import "./vendor/foliate-js/view.js";
 import * as CFI from "./vendor/foliate-js/epubcfi.js";
 import * as store from "./journal-store.js";
-import { UNFILED, dismissLoweredJournal, filingDismissed, initJournals, journalOverReader, lastStyle, lowerJournal, mountFilingTool, mountJournalsTool, mountNoteTool, mountStyleTool, mountTagTool, openJournal, quoteHtml, raiseJournal, renderShelf } from "./journal.js";
+import { UNFILED, copyText, dismissLoweredJournal, filingDismissed, initJournals, journalOverReader, lastStyle, lowerJournal, mountFilingTool, mountJournalsTool, mountNoteTool, mountStyleTool, mountTagTool, openJournal, quoteHtml, raiseJournal, renderShelf } from "./journal.js";
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -4095,6 +4095,39 @@ els.syncNoticeRetry.addEventListener("click", async () => {
 // Something is waiting to go out: keep trying while the app is open, whether or
 // not the browser ever says it is back online.
 setInterval(() => { if (!document.hidden && unsavedPlaces.size) flushPlaces(); }, 15000);
+
+// ---- E-reader ---------------------------------------------------------------
+// What to type on an e-reader running CrossPoint to download books from here
+// and sync places with it.
+const eReader = { modal: $("#e-reader-modal"), title: $("#e-reader-title"), body: $("#e-reader-body") };
+function eReaderHtml(info) {
+  if (!info.on) return `<p>An e-reader running CrossPoint can download books from this library and sync your place.</p>
+    <p>It's off. To turn it on, whoever runs this server sets <code>EBOOK_LIB_CROSSPOINT_SYNC_USERNAME</code> and <code>EBOOK_LIB_CROSSPOINT_SYNC_PASSWORD</code>, then restarts HonLib.</p>`;
+  // Inside the Android app this page comes from the device itself, so only the
+  // server knows the address an e-reader can reach.
+  const local = /^(localhost|127\.|\[::1\])/.test(location.host);
+  const address = local ? info.address : location.origin;
+  const field = (label, value) => `<div class="e-reader-field"><div><span>${label}</span><code>${escapeHtml(value)}</code></div><button type="button" class="btn" data-copy="${escapeHtml(value)}" aria-label="Copy ${label}">Copy</button></div>`;
+  return `<p>On an e-reader running CrossPoint, enter these under Settings → Connectivity: the first in OPDS Servers, the second in CrossPoint Sync.</p>
+    ${field("OPDS Server URL", `${address}/opds`)}${field("Sync Server URL", address)}${field("Username", info.username)}
+    <p>Both use the e-reader password, which isn't your HonLib password. Whoever runs this server has it. For sync, set Server Type to KoSync.</p>
+    <p>Then open File Transfer → OPDS Browser to download books.</p>`;
+}
+document.querySelector("#open-e-reader").addEventListener("click", async () => {
+  closeDrawer();
+  eReader.body.innerHTML = "<p>Loading…</p>";
+  openModal(eReader.modal, eReader.title);
+  try { eReader.body.innerHTML = eReaderHtml(await api("/api/e-reader")); }
+  catch { eReader.body.innerHTML = "<p>Couldn't reach the server. Try again when you're connected.</p>"; }
+});
+eReader.modal.addEventListener("click", async (e) => {
+  if (e.target === eReader.modal || e.target.hasAttribute("data-close-e-reader")) return closeModal(eReader.modal);
+  if (!e.target.dataset.copy) return;
+  const button = e.target;
+  button.textContent = await copyText(button.dataset.copy) ? "Copied" : "Couldn't copy";
+  setTimeout(() => { button.textContent = "Copy"; }, 1200);
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeModal(eReader.modal); });
 
 document.querySelector("#sign-out").addEventListener("click", async () => {
   const waiting = unsavedPlaces.size + store.pendingCount() + store.syncState().refused;

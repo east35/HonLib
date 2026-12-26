@@ -91,8 +91,8 @@ reader behavior consistent.
 - **Reader** — paginated reading with adjustable fonts (incl. dyslexia-friendly
   faces like Atkinson Hyperlegible), light and dark themes tuned for e-ink, and tap-a-word dictionary lookups.
 - **Progress sync** — your place in each book follows you between devices.
-- **CrossPoint progress test** — an XTEINK running CrossPoint can manually
-  exchange reading positions with HonLib for the same EPUB (see below).
+- **CrossPoint e-readers** — an e-reader running CrossPoint can download books
+  from HonLib and exchange reading places with it (see [below](#crosspoint-e-readers)).
 - **Bookmarks** — save exact page positions and return to them from the reader's
   Chapters / Bookmarks view.
 - **Highlights and journals** — highlight or underline a passage and it lands in
@@ -247,8 +247,8 @@ every change. The most common ones:
 | `EBOOK_LIB_NO_PASSWORD`   | _(empty)_        | Set to `1` to run a new copy without a password (trusted network only) |
 | `EBOOK_LIB_COOKIE_SECURE` | _(empty)_        | Set to `1` only when served entirely over HTTPS  |
 | `EBOOK_LIB_VISITOR_HEADER` | _(empty)_       | Behind a reverse proxy, the header that holds the visitor's address; see below |
-| `EBOOK_LIB_CROSSPOINT_SYNC_USERNAME` | _(empty)_ | XTEINK sync username; enable with a separate sync password |
-| `EBOOK_LIB_CROSSPOINT_SYNC_PASSWORD` | _(empty)_ | XTEINK sync password; never reuse your HonLib login password |
+| `EBOOK_LIB_CROSSPOINT_SYNC_USERNAME` | _(empty)_ | User name for a CrossPoint e-reader (downloads and places); needs the password too |
+| `EBOOK_LIB_CROSSPOINT_SYNC_PASSWORD` | _(empty)_ | Its password; never reuse your HonLib login password |
 | `EBOOK_LIB_CLUB_DIR`      | _(empty)_        | Shared book club folder on the host; see below   |
 | `EBOOK_LIB_MEMBER`        | _(empty)_        | This instance's name for the book club and Shared, e.g. `alex` |
 | `EBOOK_LIB_SHARED_DIR`    | _(empty)_        | Folder on the host where instances show each other their books; see below |
@@ -282,36 +282,43 @@ the visitor's address in: `CF-Connecting-IP` for a Cloudflare tunnel,
 `X-Forwarded-For` for most others. Do this only when the proxy is the one way
 in, because anyone who gets around it could make the header up.
 
-### XTEINK CrossPoint progress test
+### CrossPoint e-readers
 
-This first pass covers **both directions**. Read a book in HonLib, then use
-CrossPoint's **Sync Progress** action while that same EPUB is open on the XTEINK.
-Choose **Apply Remote** to continue from HonLib. After reading further on the
-XTEINK, choose **Sync Progress → Upload Local**; reopening the book in HonLib
-then resumes from the XTEINK position.
+An e-reader running [CrossPoint](https://crosspointreader.com/), such as an
+XTEINK, can download books straight from HonLib and exchange reading places
+with it. Both are off until you turn them on:
 
 1. Set `EBOOK_LIB_CROSSPOINT_SYNC_USERNAME` and
    `EBOOK_LIB_CROSSPOINT_SYNC_PASSWORD` in `.env`, then run
-   `docker compose up -d --build`.
-2. Install CrossPoint on the XTEINK X4 using its official installer. Copy the
-   **same, unmodified EPUB file** from HonLib onto the XTEINK. Do not use the
-   upload option that optimizes or rewrites the EPUB for this test.
-3. On the XTEINK, open **Settings → Connectivity → CrossPoint Sync**. Enter the
-   sync username and password from `.env`. Set **Server Type** to **KoSync** and
-   **Sync Server URL** to your HonLib base address, such as
-   `http://192.168.1.10:8781`. Use **Authenticate** to check the connection.
-4. Set **Sync Behavior** to **Ask every time** for this test. Read several pages
-   in HonLib. Open that EPUB on the XTEINK, choose **Sync Progress**, then
-   **Apply Remote**. Read further on the XTEINK, sync again, and choose
-   **Upload Local**. Reopen the book in HonLib to verify the return trip.
+   `docker compose up -d --build`. Choose a strong password that you use nowhere
+   else: it lets an e-reader download every book in this library.
+2. In HonLib, open the menu and choose **E-reader**. It shows the addresses and
+   user name to enter below.
 
-The device and HonLib must be able to reach each other on the same network.
-This bridge accepts both CrossPoint's binary and filename book matching modes;
-binary matching is safer when files have identical names. HonLib translates
-its saved text position in both directions when it can. If an EPUB's position
-cannot be translated, the reader uses the overall book percentage and the
-landing spot may be approximate. The sync URL should use HTTPS outside a
-trusted local network.
+**Download books.** On the e-reader, open **Settings → Connectivity → OPDS
+Servers → Add Server**. Enter the catalog address, which is your HonLib address
+followed by `/opds`, and the user name and password from `.env`. Then open **File
+Transfer → OPDS Browser** to browse by newest, title, author or series, or to
+search. The e-reader gets the exact file HonLib holds and can't change the
+library. Other reading apps that support OPDS 1.2 with a password (HTTP Basic)
+should be able to use the same address.
+
+**Sync places.** Open **Settings → Connectivity → CrossPoint Sync** and enter the
+same user name and password. Set **Server Type** to **KoSync** and **Sync Server
+URL** to your HonLib address, such as `http://192.168.1.10:8781`. Use
+**Authenticate** to check the connection. With a book open, choose **Sync
+Progress**, then **Apply Remote** to continue from HonLib or **Upload Local** to
+send your place to it. **Sync Behavior → Ask every time** shows both choices.
+
+The e-reader must be able to reach HonLib. Use an HTTPS address outside a trusted
+home network, because the catalog sends the password with each request.
+
+Places sync only when both sides hold the same, unmodified EPUB. A book
+downloaded from the catalog is. If you copy one over yourself, don't use the
+upload option that optimizes it. HonLib accepts both CrossPoint's binary and
+filename book matching; binary is safer, and works whatever the e-reader names
+the file. When an exact position can't be translated, the overall percentage is
+used and the landing spot may be approximate.
 
 ### Book club
 

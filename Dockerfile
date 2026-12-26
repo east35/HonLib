@@ -11,7 +11,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 # The optional IRC acquisition plugin is a submodule at acquisition/irc and
 # currently uses only the Python standard library.
 
-COPY access.py app.py club.py covers.py crosspoint_sync.py journal.py library.py progress.py shared.py shelving.py web_bundle.py wsgi.py ./
+COPY access.py app.py club.py covers.py crosspoint_sync.py journal.py library.py opds.py progress.py shared.py shelving.py web_bundle.py wsgi.py ./
 COPY acquisition ./acquisition
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 COPY static ./static

@@ -328,7 +328,7 @@ body.journal-open{overflow:hidden}
 .club-nudge{font-size:13px;font-weight:700;border-left:4px solid var(--fg);padding:2px 0 2px 10px}
 .staging-club{display:flex;align-items:center;gap:10px;margin-top:12px;font-size:14px;font-weight:800}
 .staging-club input{width:20px;height:20px;accent-color:var(--fg)}
-#book-actions-title:focus{outline:none}
+#book-actions-title:focus,#e-reader-title:focus{outline:none}
 /* Keyboard focus without the browser's rounded, blurred ring: e-ink is square and flat. */
 :focus-visible{outline:2px solid var(--fg);outline-offset:2px}
 /* The top bar waits just off screen, and scrolling up pulls it into view (its
@@ -362,6 +362,16 @@ body.journal-open{overflow:hidden}
 #drawer .drawer-field>.seg{display:flex;width:100%;align-self:stretch}
 #drawer .drawer-field>.seg button{flex:1 1 0;padding-left:4px;padding-right:4px;display:flex;align-items:center;justify-content:center;text-align:center}
 #drawer .drawer-field>.btn{width:100%;align-self:stretch;text-align:center;text-decoration:none}
+
+/* ---- E-reader ------------------------------------------------------------ */
+.e-reader-body p{margin:0 0 16px}
+.e-reader-body p:last-child{margin-bottom:0}
+.e-reader-field{display:flex;align-items:center;gap:12px;padding:12px 0;border-top:2px solid var(--fg)}
+.e-reader-field:last-of-type{border-bottom:2px solid var(--fg);margin-bottom:16px}
+.e-reader-field div{flex:1 1 auto;min-width:0}
+.e-reader-field span{display:block;font-size:13px}
+.e-reader-field code{display:block;font-family:var(--mono);font-size:15px;overflow-wrap:anywhere;user-select:all}
+.e-reader-field .btn{flex:0 0 auto}
 
 /* ---- Add books ---------------------------------------------------------- */
 .add-way{padding:0 0 20px;margin:0 0 20px;border-bottom:2px solid var(--fg)}
