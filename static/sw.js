@@ -36,7 +36,7 @@ self.addEventListener("fetch", (event) => {
 
   const url = new URL(req.url);
   // Never touch API or book-file traffic — always go to the network.
-  if (url.pathname.startsWith("/api/")) return;
+  if (url.pathname.startsWith("/api/") || /^\/opds(\/|$)/.test(url.pathname)) return;
 
   // Network-first for everything else, falling back to cache when offline.
   event.respondWith(

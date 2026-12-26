@@ -132,6 +132,9 @@
           <label for="lib-font">Reading font</label>
           <select id="lib-font"></select>
         </div>
+        <div class="drawer-field">
+          <button type="button" id="open-e-reader" class="btn ghost">E-reader</button>
+        </div>
         <div id="account-actions" class="drawer-field hidden">
           <a id="change-password" class="btn ghost hidden" href="/password">Change password</a>
           <button type="button" id="sign-out" class="btn ghost">Sign out</button>
@@ -158,6 +161,16 @@
         <div id="book-club-panel" class="book-club-panel hidden"></div>
         <button type="button" id="book-action-delete" class="btn primary">Delete book</button>
       </div>
+    </div>
+  </div>
+
+  <div id="e-reader-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="e-reader-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="e-reader-title" tabindex="-1">E-reader</h3>
+        <button type="button" class="btn ghost" data-close-e-reader>Close</button>
+      </div>
+      <div id="e-reader-body" class="modal-body e-reader-body"></div>
     </div>
   </div>
 
