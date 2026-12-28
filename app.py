@@ -277,6 +277,8 @@ def crosspoint_sync_progress(document_id):
     entry = progress.get_book_progress(book["id"])
     if not entry or not isinstance(entry.get("percent"), (int, float)):
         return jsonify({})
+    if not entry["percent"] and not entry.get("cfi"):
+        return jsonify({})  # taken up, not read: no place to send a device back to
     percentage = max(0.0, min(1.0, float(entry["percent"])))
     xpath = crosspoint_sync.cfi_to_xpath(path, entry.get("cfi")) or ""
     try:
@@ -507,6 +509,8 @@ def _add_places(books):
         place = places.get(book["id"], {})
         book["percent"] = float(place.get("percent") or 0)
         book["last_opened"] = place.get("last_opened")
+        book["not_reading"] = bool(place.get("not_reading"))
+        book["reading"] = bool(place.get("reading"))
     return _add_private(books)
 
 
@@ -956,6 +960,21 @@ def forget_replaced_place():
     return jsonify({"ok": True})
 
 
+@app.route("/api/progress/not-reading", methods=["POST"])
+def set_not_reading():
+    """Take a started book out of In Progress, or put it back, place and all."""
+    data = request.get_json(silent=True) or {}
+    book_id = str(data.get("book_id") or "").strip()
+    if not book_id or not isinstance(data.get("not_reading"), bool):
+        return jsonify({"ok": False, "error": "book_id and not_reading required"}), 400
+    entry = progress.set_not_reading(book_id, data["not_reading"])
+    if entry is None:
+        return jsonify({"ok": False, "error": "This book hasn't been started"}), 404
+    if club.enabled() and _is_club_book(book_id):
+        _club_publish()
+    return jsonify({"ok": True, "book_id": book_id, "entry": entry})
+
+
 @app.route("/api/progress/reset", methods=["POST"])
 def reset_progress():
     data = request.get_json(force=True) or {}
@@ -1214,11 +1233,11 @@ def import_staged_book(staging_id):
             src = _staging_path_by_filename(data.get("filename"))
         except FileNotFoundError:
             return jsonify({"ok": False, "error": "Staged book not found"}), 404
-    book_club = bool(data.get("book_club"))
-    if book_club and not club.enabled():
-        return jsonify({"ok": False, "error": "Book club isn't set up on this server"}), 400
-    if book_club and not club.partners():
-        return jsonify({"ok": False, "error": "Nobody else has joined the book club yet"}), 400
+    picked = []
+    if data.get("book_club"):
+        picked, problem = _club_picked(data["book_club"])
+        if problem:
+            return jsonify({"ok": False, "error": problem}), 400
     if not library.is_valid_epub(src):
         return jsonify({"ok": False, "error": "This file isn't a readable EPUB"}), 400
     # Asked before the file is touched, so that saying no leaves it as it was.
@@ -1238,9 +1257,9 @@ def import_staged_book(staging_id):
             )
         if data.get("cover_url"):
             library.replace_book_cover(src, covers.fetch(data.get("cover_url"))[0])
-        if book_club:
+        if picked:
             # Last edit to the file: from here on its pages stay as they are.
-            library.write_club_id(src, library.read_club_id(src) or _club_reading(src) or club.new_club_id())
+            _start_club(src, picked)
         if data.get("private") is True and shared.enabled():
             # Before it is on the shelves, so the others never get to see it.
             key = library.book_key_for(library.read_book_metadata(src))
@@ -1249,14 +1268,14 @@ def import_staged_book(staging_id):
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(src), str(dest))
         books = _add_places(library.refresh_library(current_library_folder()))
-        _club_publish(books)  # which also offers it to the others
+        _club_publish(books)  # which also offers it to those invited
         _shared_publish(books)
         return jsonify({
             "ok": True,
             "path": dest.relative_to(Path(current_library_folder()).resolve()).as_posix(),
             "books": books,
             "groups": library.group_books(books),
-            "asked": [club.display_name(m) for m in club.partners()] if book_club else [],
+            "asked": [club.display_name(m) for m in picked],
         })
     except Exception as e:
         return jsonify({"ok": False, "error": _write_problem(e) or str(e)}), 500
@@ -1618,11 +1637,41 @@ def _club_copies(path, books):
     return [b for b in books if not b.get("club_id") and (b.get("key") == key or (name(meta)[0] and name(b) == name(meta)))]
 
 
-def _club_reading(path):
-    """The club others already read this book in, so that there is only one."""
+def _club_picked(value):
+    """(members, problem) from a list of the members to read with."""
+    if not club.enabled():
+        return [], "Book club isn't set up on this server"
+    partners = club.partners()
+    if not partners:
+        return [], "Nobody else has joined the book club yet"
+    if not isinstance(value, list) or not value:
+        return [], "Choose who to read with"
+    if any(m not in partners for m in value):
+        return [], "Someone you chose isn't in the book club any more"
+    return [m for m in partners if m in value], None
+
+
+def _start_club(path, picked):
+    """Make the EPUB at `path` a club book for these members."""
+    club_id = _club_reading(path, picked) or club.new_club_id()
+    library.write_club_id(path, club_id)
+    if club.may_invite(club_id):
+        _club_invite(club_id, picked)
+
+
+def _club_invite(club_id, picked):
+    with _club_progress_lock:
+        club.invite(club_id, picked)
+
+
+def _club_reading(path, picked):
+    """The club this reader is invited to read this book in, if everyone picked
+    is in it or invited too: then there is only one."""
     books = library.scan_library(current_library_folder(), use_cache=True)
     this = [{**library.read_book_metadata(path), "key": library.book_key_for(library.read_book_metadata(path)), "club_id": None}]
     for offer in club.offers(books):
+        if not club.participants(offer["club_id"]).issuperset(picked):
+            continue
         file = club.book_file(offer["club_id"])
         if file and _club_copies(file, this) and library.same_text(path, file):
             return offer["club_id"]
@@ -1641,7 +1690,7 @@ def _club_later():
 def club_not_now(club_id):
     if not request.is_json:
         return jsonify({"ok": False, "error": "JSON request required"}), 415
-    if club.book_file(club_id) is None:
+    if club.book_file(club_id) is None or not club.is_invited(club_id):
         abort(404)
     _no_notice(club_id)
     return jsonify({"ok": True})
@@ -1668,6 +1717,8 @@ def leave_club(book_id):
         try:
             _no_notice(book["club_id"])  # it can be joined again, from the tab
             library.remove_club_id(path)
+            with _club_progress_lock:
+                club.withdraw_invitations(book["club_id"])
         except Exception as e:
             return jsonify({"ok": False, "error": _write_problem(e) or str(e)}), 500
     books = library.refresh_library(current_library_folder())
@@ -1682,13 +1733,16 @@ def leave_club(book_id):
 
 @app.route("/api/club/<club_id>/cover")
 def club_cover(club_id):
+    if club.book_file(club_id) is None or not club.is_invited(club_id):
+        abort(404)
     return _cover_of_file(club.book_file(club_id))
 
 
 @app.route("/api/club/<club_id>/join", methods=["POST"])
 def join_club(club_id):
-    """Read a club book along. The reader's own copy joins as it is: only its
-    details gain a tag, so its places and highlights stay valid."""
+    """Read a club book along, starting now: it goes to In Progress. The
+    reader's own copy joins as it is: only its details gain a tag, so its places
+    and highlights stay valid."""
     if not request.is_json:
         return jsonify({"ok": False, "error": "JSON request required"}), 415
     root = current_library_folder()
@@ -1699,6 +1753,8 @@ def join_club(club_id):
             return jsonify({"ok": True})
         if src is None or library.read_club_id(src) != club_id:
             return jsonify({"ok": False, "error": "Nobody is reading this book in the club any more."}), 404
+        if not club.is_invited(club_id):
+            return jsonify({"ok": False, "error": "You're not invited to read this book any more."}), 404
         own = _club_copies(src, books)
         same = [b for b in own if library.same_text(library.resolve_book_path(root, b["path"]), src)]
         if own and not same:
@@ -1725,6 +1781,13 @@ def join_club(club_id):
         except Exception as e:
             return jsonify({"ok": False, "error": _write_problem(e) or str(e)}), 500
     books = library.refresh_library(root)
+    try:
+        for book in books:
+            if book.get("club_id") == club_id:
+                progress.take_up(book["id"])
+    except progress.ProgressUnavailable as e:
+        # Joined all the same, and on its shelf.
+        app.logger.error("%s: %s", e, e.__cause__)
     _club_publish(books)
     _shared_publish(books)
     return jsonify({"ok": True})
@@ -1769,29 +1832,36 @@ def book_club_positions(book_id):
 
 @app.route("/api/book/<book_id>/club", methods=["POST"])
 def add_book_to_club(book_id):
-    """Make a book already in the library a club book, and ask the others."""
+    """Choose who to read a book in the library with. For a club book this
+    replaces the invitations nobody has answered yet; an empty list takes them
+    back."""
     if not request.is_json:
         return jsonify({"ok": False, "error": "JSON request required"}), 415
-    if not club.enabled():
-        return jsonify({"ok": False, "error": "Book club isn't set up on this server"}), 400
-    if not club.partners():
-        return jsonify({"ok": False, "error": "Nobody else has joined the book club yet"}), 400
+    value = (request.get_json(silent=True) or {}).get("members")
+    picked, problem = _club_picked(value)
     try:
         path, book = _book_path_by_id(book_id)
     except (FileNotFoundError, ValueError):
         return jsonify({"ok": False, "error": "Book not found"}), 404
+    club_id = book.get("club_id")
+    if problem and not (club.enabled() and club_id and value == []):
+        return jsonify({"ok": False, "error": problem}), 400
+    if club_id and not club.may_invite(club_id):
+        return jsonify({"ok": False, "error": "Only the person who invited you can invite others to this book"}), 403
     try:
-        if not book.get("club_id"):
+        if club_id:
+            _club_invite(club_id, picked)
+        else:
             # Only the OPF changes: the spine, and so every saved position and
             # passage in this book, stays valid.
-            library.write_club_id(path, _club_reading(path) or club.new_club_id())
+            _start_club(path, picked)
     except Exception as e:
         return jsonify({"ok": False, "error": _write_problem(e) or str(e)}), 500
     books = library.refresh_library(current_library_folder())
     _club_publish(books)
     # Joining changed the file, and Shared must not hand out the old one.
     _shared_publish(books)
-    return jsonify({"ok": True, "asked": [club.display_name(m) for m in club.partners()]})
+    return jsonify({"ok": True, "asked": [club.display_name(m) for m in picked]})
 
 
 def _club_loop():

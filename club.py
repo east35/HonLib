@@ -7,13 +7,15 @@ synced to a reader:
     books/<club_id>.epub     every club book, for the others to join with
     progress/<member>.json   one member's position in the club books they joined
     journals/<member>.json   that member's passages from club-tagged books
+    invites/<member>.json    whom that member invited to which club book
 
 Every write is an atomic replace, so the containers never need to lock anything.
 
 A club is a series made of club-tagged books, or one club book with no series.
 A book is club-tagged when its OPF carries <meta name="honlib:club">. Marking a
-book tags it and offers it to the others. Joining tags the copy they have, when
-it is the same text, or gives them this one. Nobody joins without choosing to.
+book tags it and offers it to the members who were picked, and to nobody else.
+Joining tags the copy they have, when it is the same text, or gives them this
+one. Nobody joins without choosing to.
 """
 
 import json
@@ -55,7 +57,7 @@ def _read_json(path):
 
 def shared_folders():
     """The folders this member writes to."""
-    return [CLUB_DIR, CLUB_DIR / "progress", CLUB_DIR / "journals", CLUB_DIR / "books"]
+    return [CLUB_DIR, CLUB_DIR / "progress", CLUB_DIR / "journals", CLUB_DIR / "books", CLUB_DIR / "invites"]
 
 
 def _shared_folder(path):
@@ -107,6 +109,62 @@ def members():
 
 def partners():
     return [m for m in members() if m != MEMBER]
+
+
+# ---- Invitations -----------------------------------------------------------
+# Whoever invited someone to a club book chooses who else is: a reader who was
+# only invited can't let others see the inviter's place and highlights. When
+# nobody reading it has invited anyone (they left, or the club is from before
+# invitations), any of its readers can start to.
+
+def _invitations(member):
+    """{club_id: [members]}. An empty list: was in that club, invites nobody."""
+    data = _read_json(CLUB_DIR / "invites" / f"{member}.json") or {}
+    return {club_id: [m for m in invited if isinstance(m, str)]
+            for club_id, invited in data.items() if isinstance(invited, list)}
+
+
+def _inviters(club_id):
+    """Those reading a club book who invited someone to it, with whom."""
+    found = {}
+    for member in members():
+        invited = _invitations(member).get(club_id)
+        if invited and club_id in _member_progress(member):
+            found[member] = invited
+    return found
+
+
+def may_invite(club_id):
+    inviters = _inviters(club_id)
+    return not inviters or MEMBER in inviters
+
+
+def is_invited(club_id):
+    """Whether this member may join."""
+    inviters = _inviters(club_id)
+    if inviters:
+        return any(MEMBER in invited for invited in inviters.values())
+    return club_id in _invitations(MEMBER)  # was in it before, so may come back
+
+
+def participants(club_id):
+    """Everyone who reads a club book or is invited to."""
+    readers = {m for m in members() if club_id in _member_progress(m)}
+    return readers.union(*_inviters(club_id).values())
+
+
+def invite(club_id, picked):
+    """Make `picked` the members this one invites. Those who already joined on
+    an invitation stay: they can leave, but not be sent away."""
+    invitations = _invitations(MEMBER)
+    joined = [m for m in invitations.get(club_id, []) if club_id in _member_progress(m)]
+    invitations[club_id] = sorted({*joined, *picked})
+    _write_json(CLUB_DIR / "invites" / f"{MEMBER}.json", invitations)
+
+
+def withdraw_invitations(club_id):
+    """On leaving: invite nobody any more, but remember having been there."""
+    _write_json(CLUB_DIR / "invites" / f"{MEMBER}.json", {**_invitations(MEMBER), club_id: []})
 
 
 # ---- Shared journals ------------------------------------------------------
@@ -222,12 +280,12 @@ def book_file(club_id):
 
 
 def offers(books):
-    """The club books others are reading that this member hasn't joined."""
+    """The club books this member is invited to and hasn't joined."""
     joined = {b["club_id"] for b in books if b.get("club_id")}
     found = {}
     for member in partners():
         for club_id, entry in _member_progress(member).items():
-            if club_id not in joined and book_file(club_id):
+            if club_id not in joined and book_file(club_id) and is_invited(club_id):
                 offer = found.setdefault(club_id, {
                     "club_id": club_id, "title": entry.get("title"), "author": entry.get("author"),
                     "series": entry.get("series"), "series_index": entry.get("series_index"),
@@ -249,6 +307,7 @@ def _entry_for(book, path, saved):
         "series_index": book.get("series_index"),
         "has_cover": bool(book.get("has_cover")),
         "percent": percent,
+        "not_reading": bool(saved.get("not_reading")),
         "cfi": saved.get("cfi"),
         "chapter": index,
         "chapter_label": chapters[index]["label"] if index is not None and index < len(chapters) else None,
@@ -305,7 +364,7 @@ def _order(value):
 
 
 def state():
-    """Every club and where each member is in it.
+    """Every club this member is in or invited to, and where each member is.
 
     `position` counts chapters from the start of the series (the chapters of
     every earlier book, plus the chapter reached in this one), so two members
@@ -321,12 +380,16 @@ def state():
     for member in everyone:
         for club_id, entry in progress_by[member].items():
             books.setdefault(club_id, entry)
+    books = {club_id: entry for club_id, entry in books.items()
+             if club_id in progress_by[MEMBER] or is_invited(club_id)}
     clubs = {}
     for club_id, entry in books.items():
         key = club_key({"series": entry.get("series"), "club_id": club_id})
         club = clubs.setdefault(key, {"key": key, "name": entry.get("series") or entry.get("title") or "Book club", "books": []})
         club["books"].append({"club_id": club_id, "title": entry.get("title"), "series_index": entry.get("series_index"),
-                              "chapter_count": entry.get("chapter_count") or 0})
+                              "chapter_count": entry.get("chapter_count") or 0,
+                              "invited": sorted(m for m in participants(club_id) if club_id not in progress_by.get(m, {})),
+                              "may_invite": may_invite(club_id)})
     for club in clubs.values():
         club["books"].sort(key=lambda b: (_order(b["series_index"]), str(b["title"] or "")))
         order = {b["club_id"]: i for i, b in enumerate(club["books"])}

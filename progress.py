@@ -280,8 +280,9 @@ def update_book_progress(book_id, *, cfi=None, percent=None, base=None, first=Fa
         # newer progress. Equal timestamps (same-second concurrent) are allowed.
         stale = bool(base and current and current.get("last_opened") and _is_older(base, current["last_opened"]))
         # `first` says the caller believes the book has no place yet. If it has
-        # one, the caller never saw it and must not replace it.
-        stale = stale or bool(first and not base and current)
+        # one, the caller never saw it and must not replace it. A book that was
+        # only taken up (see take_up) has none.
+        stale = stale or bool(first and not base and current and (current.get("cfi") or current.get("percent")))
         if stale and cfi is not None and current.get("cfi") == str(cfi):
             # The place is here already: the save arrived before, and only its
             # answer was lost.
@@ -305,6 +306,10 @@ def update_book_progress(book_id, *, cfi=None, percent=None, base=None, first=Fa
         entry.pop("read_at", None)
         if read_at:
             entry["read_at"] = read_at
+        # Reading a book again takes it up again. A place that was read before
+        # it was put aside, and only arrives now, doesn't.
+        if entry.get("not_reading") and not (read_at and _is_older(read_at, entry["not_reading"])):
+            del entry["not_reading"]
         now_at = entry.get("percent") or 0
         if jumped_by or waited:
             _keep_replaced(entry, earlier, jumped_by or "offline reading", entry["last_opened"])
@@ -322,6 +327,36 @@ def forget_replaced(book_id):
         entry = data["books"].get(_current_id(data, book_id)) or {}
         if entry.pop("replaced", None) is not None:
             save_progress(data)
+
+
+def set_not_reading(book_id, not_reading):
+    """Put a started book aside, or take it up again. Its place stays as it is,
+    and so does `last_opened`, which devices compare places by. Returns the
+    entry, or None when the book has no place."""
+    with _lock:
+        data = load_progress()
+        entry = data["books"].get(_current_id(data, book_id))
+        if entry is None:
+            return None
+        if bool(entry.get("not_reading")) != not_reading:
+            if not_reading:
+                entry["not_reading"] = _now_iso()
+            else:
+                del entry["not_reading"]
+            save_progress(data)
+        return entry
+
+
+def take_up(book_id):
+    """Count a book as being read before its first page is: `reading` puts it
+    in In Progress at 0%. A place it already has stays as it is."""
+    with _lock:
+        data = load_progress()
+        entry = data["books"].setdefault(_current_id(data, book_id), {"percent": 0.0, "last_opened": _now_iso()})
+        entry["reading"] = True
+        entry.pop("not_reading", None)
+        save_progress(data)
+        return entry
 
 
 def reset_book_progress(book_id):

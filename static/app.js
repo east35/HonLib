@@ -23,7 +23,7 @@ const els = {
   recoveryNotice: $("#recovery-notice"), recoveryNoticeMessage: $("#recovery-notice-message"), recoveryNoticeDismiss: $("#recovery-notice-dismiss"),
   readerUnsaved: $("#reader-unsaved"),
   openMenu: $("#open-menu"), drawer: $("#drawer"), libSearch: $("#lib-search"), viewToggle: $("#view-toggle"), sortToggle: $("#sort-toggle"), sortDir: $("#sort-dir"), filterAuthor: $("#filter-author"), filterSeries: $("#filter-series"), clearFilters: $("#clear-filters"), libFont: $("#lib-font"),
-  bookActionsModal: $("#book-actions-modal"), bookActionsTitle: $("#book-actions-title"), bookActionReset: $("#book-action-reset"), bookActionDevice: $("#book-action-device"), bookActionDelete: $("#book-action-delete"),
+  bookActionsModal: $("#book-actions-modal"), bookActionsTitle: $("#book-actions-title"), bookActionReset: $("#book-action-reset"), bookActionNotReading: $("#book-action-not-reading"), bookActionDevice: $("#book-action-device"), bookActionDelete: $("#book-action-delete"),
   clubPageReaders: $("#club-page-readers"),
   reader: $("#reader"), viewer: $("#epub-viewer"), readerLoading: $("#reader-loading"), readerClose: $("#reader-close"), tocView: $("#toc-view"), tocList: $("#toc-list"), tocLocation: $("#toc-location"), tocBack: $("#toc-back"), tocToggle: $("#toc-toggle"), tocContentsTab: $("#toc-contents-tab"), tocBookmarksTab: $("#toc-bookmarks-tab"), bookmarksList: $("#bookmarks-list"), bookmarkToggle: $("#bookmark-toggle"), readerTheme: $("#reader-theme"), readerFullscreen: $("#reader-fullscreen"), readerSpread: $("#reader-spread"), readerColumns: $("#reader-columns"), readerProgressToggle: $("#reader-progress-toggle"), readerProgress: $("#reader-progress"), readerProgressTrack: $("#reader-progress-track"), readerProgressFill: $("#reader-progress-fill"), readerProgressSegments: $("#reader-progress-segments"), readerProgressLabel: $("#reader-progress-label"), readerProgressCycle: $("#reader-progress-cycle"), sizeToggle: $("#reader-size"), readerFonts: $("#reader-fonts"), readerRefresh: $("#reader-refresh"), readerRefreshPanel: $("#reader-refresh-panel"), readerRefreshSlider: $("#reader-refresh-slider"), readerRefreshValue: $("#reader-refresh-value"), readerCollapse: $("#reader-collapse"), dictPopover: $("#dict-popover"), passageSheet: $("#passage-sheet"), tocPassagesTab: $("#toc-passages-tab"), passagesPanel: $("#passages-panel"), passagesList: $("#passages-list"), passagesScopeBook: $("#passages-scope-book"), passagesScopeJournal: $("#passages-scope-journal"), passagesSearch: $("#passages-search"), passagesTag: $("#passages-tag"), visitBar: $("#visit-bar"), visitLabel: $("#visit-label"), visitBack: $("#visit-back"), visitPlace: $("#visit-place"), hitLeft: $("#reader-hit-left"), hitCenter: $("#reader-hit-center"), hitRight: $("#reader-hit-right"), hitBack: $("#reader-hit-back"), hitMenu: $("#reader-hit-menu"),
 };
@@ -329,7 +329,10 @@ function rememberProgress() { writeStored(LAST_PROGRESS_KEY, { books: progress.b
 // Places waiting to be sent are where the reader really is.
 function overlayPending() {
   for (const [id, place] of Object.entries(pendingPlaces)) {
-    progress.books[id] = { ...(progress.books[id] || {}), cfi: place.cfi, percent: place.percent };
+    const saved = progress.books[id] || {};
+    progress.books[id] = { ...saved, cfi: place.cfi, percent: place.percent };
+    // Read again since it was put aside (see isPaused).
+    if (saved.not_reading && place.at > Date.parse(saved.not_reading)) progress.books[id].not_reading = false;
   }
 }
 
@@ -356,10 +359,15 @@ async function loadProgress() {
 
 function bookProgress(book) { return progress.books[book.id] || {}; }
 function isFinished(book) { return (book.percent || 0) >= 0.995; }
-function isInProgress(book) { return !isFinished(book) && (book.percent || 0) > 0; }
+// `reading`: taken up by accepting an invitation, maybe not opened yet.
+function isStarted(book) { return !isFinished(book) && ((book.percent || 0) > 0 || !!book.reading); }
+// Put aside with "Not reading": started, but not In Progress until it is read
+// again. Its place and bookmarks are kept.
+function isPaused(book) { return isStarted(book) && !!book.not_reading; }
+function isInProgress(book) { return isStarted(book) && !book.not_reading; }
 
 async function saveBookProgress(book, cfi, percent) {
-  progress.books[book.id] = { ...(progress.books[book.id] || {}), cfi, percent, last_opened: new Date().toISOString() };
+  progress.books[book.id] = { ...(progress.books[book.id] || {}), cfi, percent, last_opened: new Date().toISOString(), not_reading: false };
   // Record before sending: a write still in flight is exactly the one a backend
   // that is a step behind will echo back at us.
   noteOwnWrite(book.id, cfi);
@@ -579,7 +587,8 @@ function markTestCopy() {
   document.querySelector(".brand h1").textContent = "HonLib Test";
 }
 
-function bookKind(b) { return isFinished(b) ? "complete" : isInProgress(b) ? "inprogress" : "library"; }
+function bookKind(b) { return isFinished(b) ? "complete" : isInProgress(b) ? "inprogress" : isPaused(b) ? "paused" : "library"; }
+function pausedLabel(b) { return `${fmtPercent(b.percent)} · Not reading`; }
 
 // What title and genre order by, and the shelf each book falls under. Series
 // and author shelves come from browseEntries.
@@ -690,6 +699,7 @@ function renderTableRow(b, kind) {
   const cover = b.cover_url ? `<img class="row-cover" src="${b.cover_url}" alt="" loading="lazy" decoding="async">` : `<div class="row-cover row-cover-ph">${escapeHtml(initials(b.title))}</div>`;
   let status = "";
   if (kind === "inprogress") status = fmtPercent(b.percent);
+  else if (kind === "paused") status = pausedLabel(b);
   else if (kind === "complete") status = "Finished";
   const added = libView.sort === "added" && b.added_at
     ? new Date(b.added_at * 1000).toLocaleDateString(undefined, { month: "long", day: "numeric" })
@@ -961,6 +971,7 @@ function renderCard(b, kind) {
   const cover = b.cover_url ? `<img class="cover" src="${b.cover_url}" alt="" loading="lazy" decoding="async">` : `<div class="cover-placeholder">${escapeHtml(initials(b.title))}</div>`;
   let strip = "";
   if (kind === "inprogress") strip = resumeStrip(fmtPercent(b.percent), b.last_opened, b);
+  else if (kind === "paused") strip = resumeStrip(pausedLabel(b), null, b);
   else if (kind === "complete") strip = resumeStrip("Finished", b.last_opened, b);
   card.innerHTML = `${clubBookOf(b) ? '<span class="club-badge">Club</span>' : ""}${cover}${strip}`;
   card.title = b.title;
@@ -1020,6 +1031,9 @@ function openBookActions(book, mode = "maintenance") {
   // Next to "Remove from this device", "Remove" would be too easy to mistake.
   els.bookActionDelete.textContent = book.kept !== undefined ? "Delete from HonLib" : mode === "unread" ? "Remove" : "Delete book";
   els.bookActionReset.disabled = false;
+  els.bookActionNotReading.classList.toggle("hidden", !isStarted(book));
+  els.bookActionNotReading.textContent = isPaused(book) ? `Back to In Progress (${fmtPercent(book.percent)})` : "Not reading";
+  els.bookActionNotReading.disabled = false;
   els.bookActionDelete.disabled = false;
   // Only the Android app says whether it keeps a book on the device.
   els.bookActionDevice.classList.toggle("hidden", book.kept === undefined);
@@ -1088,6 +1102,21 @@ els.bookActionReset.addEventListener("click", async () => {
   const done = await resetProgress(book);
   els.bookActionReset.disabled = false;
   if (done) closeBookActions();
+});
+els.bookActionNotReading.addEventListener("click", async () => {
+  const book = bookActionsBook;
+  if (!book) return;
+  els.bookActionNotReading.disabled = true;
+  try {
+    // A page still waiting to be sent would take the book up again.
+    await flushPlaces();
+    await api("/api/progress/not-reading", { method: "POST", body: JSON.stringify({ book_id: book.id, not_reading: !isPaused(book) }) });
+    await loadLibrary();
+    closeBookActions();
+  } catch (e) {
+    alert("Couldn't change that: " + e.message);
+    els.bookActionNotReading.disabled = false;
+  }
 });
 els.bookActionDelete.addEventListener("click", async () => {
   const book = bookActionsBook;
@@ -1232,15 +1261,22 @@ function clubGap(club, member) {
 function memberPlace(club, member, clubId) {
   const m = club.members[member];
   const entry = m?.books[clubId];
-  if (!entry) return { text: "Hasn't joined", percent: 0 };
+  if (!entry) return { text: "Invited", percent: 0 };
   const percent = entry.percent || 0;
   const order = (id) => club.books.findIndex((b) => b.club_id === id);
   if (percent >= 0.995) return { text: "Finished", percent: 1 };
   if (m.current && order(m.current) > order(clubId)) return { text: `On to ${clubBookTitle(club, m.current)}`, percent: 1 };
   if (!percent) return { text: "Not started", percent: 0 };
+  if (entry.not_reading) return { text: "Not reading now", percent };
   const gap = member === clubState.me ? 0 : clubGap(club, member);
   if (gap > 0) return { text: `${chapterCount(gap)} ahead of you`, percent };
   return { text: niceChapter(entry.chapter_label) || "Started", percent };
+}
+
+// Whether a member has put aside the book they are at.
+function clubPaused(club, member) {
+  const m = club.members[member];
+  return !!m?.books[m.current]?.not_reading;
 }
 
 // The nudge for one club, or null when everyone is close enough together.
@@ -1248,8 +1284,9 @@ function clubNudge(club) {
   let worst = null;
   const reads = (member) => Object.keys(club.members[member]?.books || {}).length > 0;
   if (!reads(clubState.me)) return null; // asked, but not joined
+  if (clubPaused(club, clubState.me)) return null;
   for (const p of clubPartners()) {
-    if (!reads(p.id)) continue;
+    if (!reads(p.id) || clubPaused(club, p.id)) continue;
     const gap = clubGap(club, p.id);
     if (gap == null || Math.abs(gap) < CLUB_NUDGE_CHAPTERS) continue;
     if (!worst || Math.abs(gap) > Math.abs(worst.gap)) worst = { partner: p, gap };
@@ -1279,7 +1316,8 @@ function renderClubPanel(book) {
   panel.classList.toggle("hidden", !found);
   if (!found) { panel.innerHTML = ""; return; }
   const { club, clubId } = found;
-  const everyone = [...(clubState.members || [])].sort((a, b) => (b.id === clubState.me) - (a.id === clubState.me));
+  const invited = club.books.find((b) => b.club_id === clubId)?.invited || [];
+  const everyone = (clubState.members || []).filter((m) => club.members[m.id]?.books[clubId] || invited.includes(m.id)).sort((a, b) => (b.id === clubState.me) - (a.id === clubState.me));
   const rows = everyone.map((m) => {
     const place = memberPlace(club, m.id, clubId);
     return `<div class="club-member"><div class="club-member-line"><span class="club-who">${escapeHtml(m.id === clubState.me ? "You" : m.name)}</span>` +
@@ -1299,37 +1337,63 @@ function renderClubPanel(book) {
   });
 }
 
-// "Add to book club" for a book already on the shelf (staging has its own
-// checkbox). Hidden once the book is in the club, or with nobody to share with.
+// A checkbox for each member who can be picked to read a book with.
+function clubPickHtml(partners, picked = []) {
+  return `<fieldset class="club-pick"><legend>Read with</legend>${partners.map((m) =>
+    `<label class="staging-club"><input type="checkbox" data-club-pick value="${escapeHtml(m.id)}"${picked.includes(m.id) ? " checked" : ""}> ${escapeHtml(m.name)}</label>`).join("")}</fieldset>`;
+}
+function clubPicked(el) { return [...el.querySelectorAll("[data-club-pick]:checked")].map((box) => box.value); }
+
+// Choosing who to read a book already on the shelf with (staging has its own
+// checkboxes), and changing the invitations nobody has answered yet.
 function renderClubAction(book) {
-  const button = $("#book-action-club");
-  if (!button) return;
-  const partners = clubPartners();
-  const show = partners.length > 0 && !clubBookOf(book);
+  const button = $("#book-action-club"), picker = $("#book-club-picker");
+  if (!button || !picker) return;
+  picker.classList.add("hidden");
+  picker.innerHTML = "";
+  button.setAttribute("aria-expanded", "false");
+  const found = clubBookOf(book);
+  const entry = found?.club.books.find((b) => b.club_id === found.clubId);
+  const partners = clubPartners().filter((m) => !found?.club.members[m.id]?.books[found.clubId]);
+  const show = partners.length > 0 && (!found || !!entry?.may_invite);
   button.classList.toggle("hidden", !show);
   button.disabled = false;
-  button.textContent = show ? `Read with ${partners.map((m) => m.name).join(" & ")}` : "";
-  button.onclick = async () => {
-    button.disabled = true;
-    button.textContent = "Adding…";
+  if (!show) return;
+  // With one other person there is nobody to choose between.
+  const only = !found && partners.length === 1 ? partners[0] : null;
+  button.textContent = found ? "Change who's invited" : only ? `Read with ${only.name}` : "Read with…";
+  const invite = async (members, pressed) => {
+    pressed.disabled = true;
     try {
-      await api(`/api/book/${encodeURIComponent(book.id)}/club`, { method: "POST", body: "{}" });
+      await api(`/api/book/${encodeURIComponent(book.id)}/club`, { method: "POST", body: JSON.stringify({ members }) });
       await loadClub();
       await store.sync();
       renderSections();
       if (bookActionsBook) { renderClubPanel(bookActionsBook); renderClubAction(bookActionsBook); }
     } catch (e) {
-      alert("Couldn't add to book club: " + e.message);
-      renderClubAction(book);
+      alert("Couldn't invite: " + e.message);
+      pressed.disabled = false;
     }
+  };
+  button.onclick = () => {
+    if (only) { invite([only.id], button); return; }
+    const open = picker.classList.toggle("hidden") === false;
+    button.setAttribute("aria-expanded", String(open));
+    if (!open) return;
+    picker.innerHTML = clubPickHtml(partners, entry?.invited) + `<button type="submit" class="btn primary">${found ? "Save" : "Invite"}</button>`;
+    const submit = picker.querySelector("[type=submit]");
+    // A book in the club can have its last invitation taken back.
+    const check = () => { submit.disabled = !found && !clubPicked(picker).length; };
+    picker.onchange = check;
+    check();
+    picker.onsubmit = (e) => { e.preventDefault(); invite(clubPicked(picker), submit); };
   };
 }
 
-// ---- Club books others are reading ----
+// ---- Club books we're invited to ----
 // In the Club tab until joined, and in the banner until answered.
 function clubOfferText(offer) {
-  const who = clubReaderNames.format(offer.readers);
-  return offer.readers.length === 1 ? `${who} wants to read “${offer.title}” with you.` : `${who} are reading “${offer.title}” together.`;
+  return `${clubReaderNames.format(offer.readers)} ${offer.readers.length === 1 ? "wants" : "want"} to read “${offer.title}” with you.`;
 }
 function clubJoinMeans(offer) {
   return "Everyone who joins sees each other's places and highlights in this book." +
@@ -1340,7 +1404,7 @@ function renderClubOffers() {
   const offers = clubState.offers || [];
   els.segClub.textContent = offers.length ? `Club (${offers.length})` : "Club";
   els.clubEmpty.textContent = offers.length ? "Join to see each other's places and highlights in a book."
-    : "No club books to join. To start one, choose “Read with” in a book's options.";
+    : "No invitations. To invite someone, choose “Read with” in a book's options.";
   els.clubOffers.innerHTML = offers.map((o) => `
     <div class="irc-result shared-book" data-club-id="${escapeHtml(o.club_id)}">
       <div class="shared-cover">${o.has_cover ? `<img src="/api/club/${encodeURIComponent(o.club_id)}/cover" alt="" loading="lazy" decoding="async">` : ""}</div>
@@ -1356,6 +1420,7 @@ async function joinClub(offer, button) {
   button.disabled = true;
   try {
     await api(`/api/club/${encodeURIComponent(offer.club_id)}/join`, { method: "POST", body: "{}" });
+    await loadProgress(); // joining put it in In Progress
     await loadClub();
     // Through the usual address, so that the Android app hears of the new book.
     setLibraryData(await api("/api/library"));
@@ -1370,7 +1435,7 @@ async function leaveClub(book, club, clubId, button) {
   const others = clubPartners().filter((m) => club.members[m.id]?.books[clubId]).map((m) => m.name);
   const what = others.length
     ? `The book, your place and your highlights stay. ${clubReaderNames.format(others)} will no longer see your place and highlights in it, and you won't see theirs. You can join again in the Club tab.`
-    : "The book, your place and your highlights stay. Nobody has joined yet, so the others are no longer asked.";
+    : "The book, your place and your highlights stay. Nobody has joined yet, so your invitations are taken back.";
   if (!confirm(`Leave the book club for “${book.title}”?\n\n${what}`)) return;
   button.disabled = true;
   try {
@@ -1411,7 +1476,7 @@ function renderClubReminder() {
   join.classList.toggle("hidden", !offer);
   dismiss.textContent = offer ? "Not now" : "Dismiss";
   if (offer) {
-    $("#club-reminder-message").textContent = `${clubOfferText(offer)} ${clubJoinMeans(offer)}`;
+    $("#club-reminder-message").textContent = clubOfferText(offer);
     banner.classList.remove("hidden");
     join.onclick = () => joinClub(offer, join);
     dismiss.onclick = async () => {
@@ -1599,7 +1664,7 @@ function stagingForm(item) {
         <button type="button" class="btn ghost" data-cover-search>Find covers</button>
         <div class="cover-candidates" data-cover-candidates></div>
       </div>
-      ${clubPartners().length ? `<label class="staging-club"><input type="checkbox" data-book-club> Book club: ask ${escapeHtml(clubPartners().map((m) => m.name).join(" & "))} to read it with you</label>` : ""}
+      ${clubPartners().length ? clubPickHtml(clubPartners()) : ""}
       ${HAS_SHARED ? `<label class="staging-club"><input type="checkbox" data-private> Keep private: don't show it in Shared</label>` : ""}
       <div class="row"><button type="button" class="btn primary" data-stage-import>Import</button></div>
     </div>`;
@@ -1673,7 +1738,8 @@ function wireStagingForm(item, row) {
     const button = e.currentTarget, payload = details();
     const selected = form.querySelector("[data-cover-url].selected");
     if (selected) payload.cover_url = selected.dataset.coverUrl;
-    if (form.querySelector("[data-book-club]")?.checked) payload.book_club = true;
+    const picked = clubPicked(form);
+    if (picked.length) payload.book_club = picked;
     if (form.querySelector("[data-private]")?.checked) payload.private = true;
     const send = () => api(`/api/staging/${encodeURIComponent(item.id)}/import`, { method: "POST", body: JSON.stringify(payload) });
     button.disabled = true;

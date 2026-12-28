@@ -50,7 +50,8 @@ shared.publish(library.scan_library('$TMP/sam'), {'on': True, 'books': [], 'seri
   export EBOOK_LIB_MEMBER=alex
 fi
 
-# The club needs a second member, who reads two books: one we have too.
+# The club needs a second member, Sam, who invites us to two books: one we have
+# too. A third, Kim, is there to be picked, or not.
 if [ -n "${HONLIB_TEST_CLUB:-}" ]; then
   mkdir -p "$TMP/sam"
   cp "$TMP/books/split-chapter-test.epub" "$TMP/sam/Same.epub"
@@ -60,7 +61,10 @@ if [ -n "${HONLIB_TEST_CLUB:-}" ]; then
   PYTHONPATH="$ROOT" EBOOK_LIB_MEMBER=sam "$PYTHON" -c "
 import club, library
 for name in ('Same', 'Other'):
-    library.write_club_id('$TMP/sam/%s.epub' % name, club.new_club_id())
+    club_id = club.new_club_id()
+    library.write_club_id('$TMP/sam/%s.epub' % name, club_id)
+    club.invite(club_id, ['alex'])
+club._write_json(club.CLUB_DIR / 'progress' / 'kim.json', {'member': 'kim', 'books': {}})
 club.publish_progress(library.scan_library('$TMP/sam'), {}, lambda b: library.resolve_book_path('$TMP/sam', b['path']))
 "
   export EBOOK_LIB_MEMBER=alex

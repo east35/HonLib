@@ -145,6 +145,11 @@ one for its author when it has no series. Files you put in the books folder your
 move or rename them later: your place, bookmarks and highlights stay with the
 book, as long as the library doesn't hold a second copy of it.
 
+**Not reading**, in the options of a book you've started, takes it out of **In
+Progress** without losing your place, bookmarks or highlights. It stays on its
+shelf. Open it to read on from where you left off, or choose **Back to In
+Progress**.
+
 ### Adding books
 
 **+** at the top of the library takes EPUB files from the device you're on.
@@ -323,10 +328,16 @@ used and the landing spot may be approximate.
 ### Book club
 
 HonLib instances on the same server can read books together. Choose **Read
-with** in a book's options, or tick **Book club** when importing. The others
-get a notice in their library the next time they open it, and can **Join** or
-say **Not now**. Either way the book stays in the **Club** tab of **Add books**
-until they join, and nothing arrives on their shelves before that.
+with** in a book's options and pick who to invite, or tick their names when
+importing. Only the people you pick are asked; nobody else is shown the book or
+who reads it. They get a notice in their library the next time they open it, and
+can **Join** or say **Not now**. Either way the book stays in the **Club** tab of
+**Add books** until they join, and nothing arrives on their shelves before that.
+Once they join, the book is under **In Progress**, ready to open.
+
+**Change who's invited**, in the book's options, invites more people or takes
+back an invitation nobody has answered. Only whoever sent the invitations can do
+that. If they leave, or nobody has sent any, any reader of the book can.
 
 Someone who already has the book joins with their own copy: it stays where it
 is, with its place and highlights. If theirs is a different edition the places
@@ -335,7 +346,7 @@ wouldn't match, so they are told to delete it first. Adding a club book from
 
 **Leave Book Club**, in the book's options, stops the sharing both ways. The
 book stays with its place and highlights, and can be joined again from the
-**Club** tab. If nobody else had joined, the others are no longer asked.
+**Club** tab. If nobody else had joined, the invitations are taken back.
 
 Club books get a **Club** badge, and their book menu shows where each of you
 is, by chapter. When one of you gets two or more chapters ahead, a banner at the

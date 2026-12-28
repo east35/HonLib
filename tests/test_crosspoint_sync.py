@@ -80,6 +80,11 @@ class CrossPointSyncTests(unittest.TestCase):
         self.assertEqual(self.client.get("/syncs/progress/" + document,
                                          headers=self.headers).json, {})
 
+    def test_a_book_only_taken_up_sends_no_place(self):
+        progress.take_up(library.scan_library(self.root)[0]["id"])
+        document = crosspoint_sync.binary_document_id(self.book_path)
+        self.assertEqual(self.client.get("/syncs/progress/" + document, headers=self.headers).json, {})
+
     def test_device_upload_moves_honlib_progress(self):
         document = crosspoint_sync.binary_document_id(self.book_path)
         response = self.client.put("/syncs/progress", headers=self.headers, json={
