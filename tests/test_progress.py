@@ -52,6 +52,49 @@ class ReadingProgressTests(unittest.TestCase):
             "2026-07-22T12:00:00Z", "2026-07-22T12:00:00.123456Z"
         ))
 
+    # ---- not reading ----
+
+    def test_putting_a_book_aside_keeps_its_place_and_bookmarks(self):
+        read = progress.update_book_progress("book-1", cfi="epubcfi(/page-1)", percent=0.4)["entry"]
+        progress.update_bookmark("book-1", cfi="epubcfi(/page-1)", add=True)
+        aside = progress.set_not_reading("book-1", True)
+        self.assertTrue(aside.pop("not_reading"))
+        self.assertEqual(aside, read)
+        self.assertEqual(len(progress.load_progress()["bookmarks"]["book-1"]), 1)
+        self.assertEqual(progress.set_not_reading("book-1", False), read)
+
+    def test_a_book_that_was_never_started_cannot_be_put_aside(self):
+        self.assertIsNone(progress.set_not_reading("book-1", True))
+        self.assertEqual(progress.load_progress()["books"], {})
+
+    def test_reading_on_takes_the_book_up_again(self):
+        read = progress.update_book_progress("book-1", cfi="epubcfi(/page-1)", percent=0.4)["entry"]
+        progress.set_not_reading("book-1", True)
+        on = progress.update_book_progress("book-1", cfi="epubcfi(/page-2)", percent=0.5, base=read["last_opened"])
+        self.assertFalse(on["stale"])
+        self.assertNotIn("not_reading", on["entry"])
+
+    def test_a_page_read_before_it_was_put_aside_does_not_take_it_up_again(self):
+        read = progress.update_book_progress("book-1", cfi="epubcfi(/page-1)", percent=0.4)["entry"]
+        progress.set_not_reading("book-1", True)
+        late = progress.update_book_progress("book-1", cfi="epubcfi(/page-2)", percent=0.5, base=read["last_opened"], age=3600)
+        self.assertEqual(late["entry"]["percent"], 0.5)
+        self.assertTrue(late["entry"]["not_reading"])
+
+    # ---- taking a book up ----
+
+    def test_a_book_taken_up_can_still_get_its_first_place(self):
+        self.assertTrue(progress.take_up("book-1")["reading"])
+        saved = progress.update_book_progress("book-1", cfi="epubcfi(/page-1)", percent=0.1, first=True)
+        self.assertFalse(saved["stale"])
+        again = progress.update_book_progress("book-1", cfi="epubcfi(/page-2)", percent=0.2, first=True)
+        self.assertTrue(again["stale"], "a real place must not be replaced unseen")
+
+    def test_taking_a_book_up_keeps_the_place_it_has(self):
+        read = progress.update_book_progress("book-1", cfi="epubcfi(/page-1)", percent=0.4)["entry"]
+        progress.set_not_reading("book-1", True)
+        self.assertEqual(progress.take_up("book-1"), {**read, "reading": True})
+
     # ---- a file that can't be read ----
 
     def files(self, pattern):

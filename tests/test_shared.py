@@ -79,7 +79,7 @@ class SharedTests(unittest.TestCase):
             before = self.seen_by("kim")["One"]["id"]
             with self.as_("alex") as c, patch.object(club, "MEMBER", "alex"):
                 [book] = c.get("/api/library").json["books"]
-                self.assertEqual(c.post(f"/api/book/{book['id']}/club", json={}).json["asked"], ["Sam"])
+                self.assertEqual(c.post(f"/api/book/{book['id']}/club", json={"members": ["sam"]}).json["asked"], ["Sam"])
             self.assertNotEqual(self.seen_by("kim")["One"]["id"], before)
             # Adding it from Shared is getting the book, not joining the club.
             self.add("sam", "One")

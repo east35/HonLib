@@ -4,7 +4,7 @@
   "scripts": {
     "test:scripted-epub": "bash scripts/test-scripted-epub.sh",
     "test:scripted-epub:browser": "node tests/browser/scripted-epub.mjs",
-    "test:reader": "bash scripts/test-reader.sh reader-theme.mjs chapter-progress.mjs spread-view.mjs dictionary-inflection.mjs touch-boundary.mjs sdk-proxy-progress.mjs shell-contract.mjs update-notice.mjs club-positions.mjs lost-connection.mjs return-behind.mjs add-books.mjs reader-problems.mjs book-actions.mjs e-reader.mjs",
+    "test:reader": "bash scripts/test-reader.sh reader-theme.mjs chapter-progress.mjs spread-view.mjs dictionary-inflection.mjs touch-boundary.mjs sdk-proxy-progress.mjs shell-contract.mjs update-notice.mjs club-positions.mjs lost-connection.mjs return-behind.mjs add-books.mjs reader-problems.mjs not-reading.mjs book-actions.mjs e-reader.mjs",
     "test:sign-in": "HONLIB_TEST_NO_PASSWORD= bash scripts/test-reader.sh sign-in.mjs",
     "test:spread-view": "bash scripts/test-reader.sh spread-view.mjs",
     "test:chapter-progress": "bash scripts/test-reader.sh chapter-progress.mjs touch-boundary.mjs",
@@ -12,6 +12,7 @@
     "test:shell-contract": "bash scripts/test-reader.sh shell-contract.mjs",
     "test:update-notice": "bash scripts/test-reader.sh update-notice.mjs",
     "test:book-actions": "bash scripts/test-reader.sh book-actions.mjs",
+    "test:club": "HONLIB_TEST_CLUB=1 bash scripts/test-reader.sh club-join.mjs && HONLIB_TEST_CLUB=1 bash scripts/test-reader.sh club-invite.mjs",
     "test:journal": "HONLIB_TEST_SERIES=1 bash scripts/test-reader.sh annotations.mjs journals.mjs journal-visit.mjs club-journal.mjs"
   },
   "devDependencies": {

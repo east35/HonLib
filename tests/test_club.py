@@ -124,6 +124,23 @@ class ClubTestCase(unittest.TestCase):
         self.assertEqual(res.status_code, status, res.get_json())
         return res
 
+    def add_member(self, member):
+        base = self.root / member
+        self.dirs[member] = {"books": base / "books", "staging": base / "staging", "progress": base / "progress.json"}
+        self.dirs[member]["books"].mkdir(parents=True)
+        self.dirs[member]["staging"].mkdir(parents=True)
+        with self.as_member(member):
+            app._club_publish()
+
+    def invite(self, member, picked, status=200):
+        res = self.client.post(f"/api/book/{self.library_book(member)['id']}/club", json={"members": picked})
+        self.assertEqual(res.status_code, status, res.get_json())
+        return res
+
+    def offers(self, member):
+        with self.as_member(member):
+            return self.client.get("/api/club").get_json()["offers"]
+
     def library_book(self, member):
         books = library.refresh_library(self.dirs[member]["books"])
         self.assertEqual(len(books), 1)
@@ -135,7 +152,7 @@ class TwoMemberTests(ClubTestCase):
     def test_joining_a_club_book_gives_the_identical_file(self):
         self.stage("alex")
         with self.as_member("alex"):
-            res = self.import_staged("download.epub", book_club=True)
+            res = self.import_staged("download.epub", book_club=["sam"])
             self.assertEqual(res.status_code, 200, res.get_json())
             self.assertEqual(res.get_json()["asked"], ["Sam"])
             mine = self.library_book("alex")
@@ -162,14 +179,14 @@ class TwoMemberTests(ClubTestCase):
         (self.club_dir / "progress" / "sam.json").unlink()
         path = self.stage("alex")
         with self.as_member("alex"):
-            res = self.import_staged("download.epub", book_club=True)
+            res = self.import_staged("download.epub", book_club=["sam"])
         self.assertEqual(res.status_code, 400)
         self.assertTrue(path.exists(), "a refused import must leave the book in staging")
 
     def test_a_partner_who_lost_their_copy_can_join_again(self):
         self.stage("alex")
         with self.as_member("alex"):
-            self.import_staged("download.epub", book_club=True)
+            self.import_staged("download.epub", book_club=["sam"])
         with self.as_member("sam"):
             self.join()
             self.client.post(f"/api/book/{self.library_book('sam')['id']}/delete", json={})
@@ -184,7 +201,7 @@ class TwoMemberTests(ClubTestCase):
     def test_every_member_can_write_in_the_shared_folders(self):
         self.stage("alex")
         with self.as_member("alex"):
-            self.import_staged("download.epub", book_club=True)
+            self.import_staged("download.epub", book_club=["sam"])
             club.publish_journal([], [])
             club._write_json(self.club_dir / "journals" / "alex.json", {})
             for folder in (self.club_dir, self.club_dir / "progress", self.club_dir / "journals", self.club_dir / "books"):
@@ -198,16 +215,18 @@ class TwoMemberTests(ClubTestCase):
             app._club_publish()
         self.assertFalse(path.exists())
 
-    def test_three_read_together_and_a_latecomer_is_asked_too(self):
+    def test_a_latecomer_is_asked_once_invited(self):
         self.stage("alex")
         with self.as_member("alex"):
-            self.assertEqual(self.import_staged("download.epub", book_club=True).get_json()["asked"], ["Sam"])
+            self.assertEqual(self.import_staged("download.epub", book_club=["sam"]).get_json()["asked"], ["Sam"])
         with self.as_member("sam"):
             self.join()
             self.assertEqual(self.client.get("/api/club").get_json()["offers"], [])
-        base = self.root / "kim"
-        self.dirs["kim"] = {"books": base / "books", "staging": base / "staging", "progress": base / "progress.json"}
-        self.dirs["kim"]["books"].mkdir(parents=True)
+        self.add_member("kim")
+        with self.as_member("kim"):
+            self.assertEqual(self.client.get("/api/club").get_json()["offers"], [])
+        with self.as_member("alex"):
+            self.invite("alex", ["kim"])
         with self.as_member("kim"):
             [offer] = self.client.get("/api/club").get_json()["offers"]
             self.assertEqual((offer["readers"], offer["have"], offer["title"]), (["Alex", "Sam"], False, "Saga One"))
@@ -218,7 +237,7 @@ class TwoMemberTests(ClubTestCase):
     def test_not_now_silences_the_notice_and_keeps_the_offer(self):
         self.stage("alex")
         with self.as_member("alex"):
-            self.import_staged("download.epub", book_club=True)
+            self.import_staged("download.epub", book_club=["sam"])
         with self.as_member("sam"):
             [offer] = self.client.get("/api/club").get_json()["offers"]
             self.assertFalse(offer["later"])
@@ -229,7 +248,7 @@ class TwoMemberTests(ClubTestCase):
     def test_a_book_nobody_reads_any_more_is_not_offered_or_kept(self):
         self.stage("alex")
         with self.as_member("alex"):
-            self.import_staged("download.epub", book_club=True)
+            self.import_staged("download.epub", book_club=["sam"])
             self.client.post(f"/api/book/{self.library_book('alex')['id']}/delete", json={})
         with self.as_member("sam"):
             self.assertEqual(self.client.get("/api/club").get_json()["offers"], [])
@@ -238,7 +257,7 @@ class TwoMemberTests(ClubTestCase):
     def test_a_bad_club_name_or_a_link_joins_nothing(self):
         self.stage("alex")
         with self.as_member("alex"):
-            self.import_staged("download.epub", book_club=True)
+            self.import_staged("download.epub", book_club=["sam"])
         [file] = (self.club_dir / "books").iterdir()
         real = file.rename(self.root / "elsewhere.epub")
         file.symlink_to(real)
@@ -250,7 +269,7 @@ class TwoMemberTests(ClubTestCase):
     def test_both_places_are_shared(self):
         self.stage("alex")
         with self.as_member("alex"):
-            self.import_staged("download.epub", book_club=True)
+            self.import_staged("download.epub", book_club=["sam"])
             mine = self.library_book("alex")
             self.client.post("/api/progress", json={"book_id": mine["id"], "cfi": CFI_THREE, "percent": 0.8})
         with self.as_member("sam"):
@@ -270,7 +289,7 @@ class TwoMemberTests(ClubTestCase):
     def test_reader_positions_share_only_the_other_members_exact_place_in_this_book(self):
         self.stage("alex")
         with self.as_member("alex"):
-            self.import_staged("download.epub", book_club=True)
+            self.import_staged("download.epub", book_club=["sam"])
             mine = self.library_book("alex")
             self.client.post("/api/progress", json={"book_id": mine["id"], "cfi": CFI_THREE, "percent": 0.8})
         with self.as_member("sam") as paths:
@@ -296,8 +315,8 @@ class TwoMemberTests(ClubTestCase):
         self.stage("alex", "one.epub", identifier="urn:saga:1")
         self.stage("alex", "two.epub", identifier="urn:saga:2")
         with self.as_member("alex"):
-            self.import_staged("one.epub", book_club=True)
-            self.client.post("/api/staging/x/import", json={"filename": "two.epub", "title": "Saga Two", "series": "Saga", "series_index": "2", "book_club": True})
+            self.import_staged("one.epub", book_club=["sam"])
+            self.client.post("/api/staging/x/import", json={"filename": "two.epub", "title": "Saga Two", "series": "Saga", "series_index": "2", "book_club": ["sam"]})
             books = {b["title"]: b for b in library.refresh_library(self.dirs["alex"]["books"])}
             self.client.post("/api/progress", json={"book_id": books["Saga One"]["id"], "cfi": CFI_THREE, "percent": 1.0})
             self.client.post("/api/progress", json={"book_id": books["Saga Two"]["id"], "cfi": CFI_TWO, "percent": 0.4})
@@ -309,6 +328,118 @@ class TwoMemberTests(ClubTestCase):
         # All three chapters of book one, then chapter Two (index 1) of book two.
         self.assertEqual(saga["members"]["alex"]["position"], 4)
         self.assertIsNone(saga["members"]["sam"]["position"])
+
+
+class InvitationTests(ClubTestCase):
+    """Alex reads a book and picks who else does, out of Sam and Kim."""
+
+    def setUp(self):
+        super().setUp()
+        self.add_member("kim")
+        self.stage("alex")
+        with self.as_member("alex"):
+            res = self.import_staged("download.epub", book_club=["sam"])
+            self.assertEqual(res.get_json()["asked"], ["Sam"])
+            self.club_id = self.library_book("alex")["club_id"]
+
+    def test_only_those_picked_see_the_book(self):
+        [offer] = self.offers("sam")
+        self.assertEqual((offer["club_id"], offer["readers"]), (self.club_id, ["Alex"]))
+        with self.as_member("kim"):
+            state = self.client.get("/api/club").get_json()
+            self.assertEqual((state["offers"], state["clubs"]), ([], []))
+            self.assertEqual(self.client.get(f"/api/club/{self.club_id}/cover").status_code, 404)
+            for action in ("join", "later"):
+                self.assertEqual(self.client.post(f"/api/club/{self.club_id}/{action}", json={}).status_code, 404)
+            self.assertEqual(library.refresh_library(self.dirs["kim"]["books"]), [])
+
+    def test_accepting_puts_the_book_in_progress(self):
+        with self.as_member("sam"):
+            self.join()
+            [book] = self.client.get("/api/library").get_json()["books"]
+            self.assertEqual((book["reading"], book["percent"]), (True, 0.0))
+            self.assertIsNone(self.client.get("/api/club").get_json()["clubs"][0]["members"]["sam"]["current"], "nothing read yet")
+            self.client.post("/api/progress/reset", json={"book_id": book["id"]})
+            self.assertFalse(self.client.get("/api/library").get_json()["books"][0]["reading"])
+
+    def test_someone_has_to_be_picked(self):
+        self.stage("alex", "other.epub", identifier="urn:other")
+        with self.as_member("alex"):
+            for bad in (True, "sam", ["alex"], ["nobody"], ["sam", 1]):
+                res = self.client.post("/api/staging/x/import", json={"filename": "other.epub", "title": "Other", "book_club": bad})
+                self.assertEqual(res.status_code, 400, bad)
+            self.client.post("/api/staging/x/import", json={"filename": "other.epub", "title": "Other"})
+            other = next(b for b in library.refresh_library(self.dirs["alex"]["books"]) if b["title"] == "Other")
+            for bad in ({}, {"members": []}, {"members": ["alex"]}, {"members": "sam"}):
+                self.assertEqual(self.client.post(f"/api/book/{other['id']}/club", json=bad).status_code, 400, bad)
+            self.assertIsNone(library.find_book_by_id(self.dirs["alex"]["books"], other["id"])["club_id"])
+
+    def test_an_invitation_can_be_taken_back_until_it_is_answered(self):
+        with self.as_member("alex"):
+            self.invite("alex", ["kim"])
+            [saga] = self.client.get("/api/club").get_json()["clubs"]
+            self.assertEqual(saga["books"][0]["invited"], ["kim"])
+        self.assertEqual(self.offers("sam"), [])
+        with self.as_member("sam"):
+            self.assertEqual(self.client.post(f"/api/club/{self.club_id}/join", json={}).status_code, 404)
+        with self.as_member("kim"):
+            self.join()
+        with self.as_member("alex"):
+            self.invite("alex", [])
+            [saga] = self.client.get("/api/club").get_json()["clubs"]
+            self.assertIn(self.club_id, saga["members"]["kim"]["books"], "someone who joined was sent away")
+            self.assertEqual(saga["books"][0]["invited"], [])
+
+    def test_someone_invited_cannot_invite_others(self):
+        with self.as_member("sam"):
+            self.join()
+            self.assertFalse(self.client.get("/api/club").get_json()["clubs"][0]["books"][0]["may_invite"])
+            self.invite("sam", ["kim"], status=403)
+        self.assertEqual(self.offers("kim"), [])
+
+    def test_when_the_inviter_leaves_the_others_go_on_and_can_invite(self):
+        with self.as_member("sam"):
+            self.join()
+        with self.as_member("alex"):
+            self.client.post(f"/api/book/{self.library_book('alex')['id']}/club/leave", json={})
+        self.assertEqual(len(self.offers("alex")), 1, "whoever left can come back")
+        with self.as_member("sam"):
+            self.invite("sam", ["kim"])
+        self.assertEqual(len(self.offers("kim")), 1)
+        self.assertEqual(self.offers("alex"), [], "Sam chooses now, and didn't pick Alex")
+
+    def test_a_club_from_before_invitations_goes_on_and_asks_nobody_unpicked(self):
+        with self.as_member("sam"):
+            self.join()
+        (self.club_dir / "invites" / "alex.json").unlink()
+        self.assertEqual(self.offers("kim"), [])
+        with self.as_member("sam"):
+            [saga] = self.client.get("/api/club").get_json()["clubs"]
+            self.assertIn(self.club_id, saga["members"]["alex"]["books"])
+            self.invite("sam", ["kim"])
+        self.assertEqual(len(self.offers("kim")), 1)
+
+    def test_picking_someone_outside_the_club_starts_another(self):
+        make_epub(self.dirs["sam"]["books"] / "Mine.epub", title="Saga One")
+        with self.as_member("sam"):
+            self.assertTrue(self.client.get("/api/club").get_json()["offers"][0]["have"])
+            self.invite("sam", ["kim"])
+            self.assertNotEqual(self.library_book("sam")["club_id"], self.club_id)
+        [offer] = self.offers("kim")
+        self.assertEqual(offer["readers"], ["Sam"])
+
+    def test_the_others_see_that_a_book_was_put_aside(self):
+        with self.as_member("alex"):
+            book_id = self.library_book("alex")["id"]
+            self.client.post("/api/progress", json={"book_id": book_id, "cfi": CFI_TWO, "percent": 0.4})
+            res = self.client.post("/api/progress/not-reading", json={"book_id": book_id, "not_reading": True})
+            self.assertEqual(res.status_code, 200, res.get_json())
+            [book] = self.client.get("/api/library").get_json()["books"]
+            self.assertEqual((book["not_reading"], book["percent"]), (True, 0.4))
+        with self.as_member("sam"):
+            self.join()
+            entry = self.client.get("/api/club").get_json()["clubs"][0]["members"]["alex"]["books"][self.club_id]
+        self.assertEqual((entry["not_reading"], entry["cfi"], entry["percent"]), (True, CFI_TWO, 0.4))
 
 
 class ExistingBookTests(ClubTestCase):
@@ -324,7 +455,7 @@ class ExistingBookTests(ClubTestCase):
         with self.as_member("alex"):
             mine = self.library_book("alex")
             self.client.post("/api/progress", json={"book_id": mine["id"], "cfi": CFI_TWO, "percent": 0.4})
-            res = self.client.post(f"/api/book/{mine['id']}/club", json={})
+            res = self.client.post(f"/api/book/{mine['id']}/club", json={"members": ["sam"]})
             self.assertEqual(res.status_code, 200, res.get_json())
             self.assertEqual(res.get_json()["asked"], ["Sam"])
             tagged = self.library_book("alex")
@@ -346,7 +477,7 @@ class ExistingBookTests(ClubTestCase):
         path = self.shelve("sam", "Elsewhere/Mine.epub", **{"title": "Saga One", **theirs})
         os.utime(path, (1_600_000_000, 1_600_000_000))
         with self.as_member("alex"):
-            self.client.post(f"/api/book/{self.library_book('alex')['id']}/club", json={})
+            self.client.post(f"/api/book/{self.library_book('alex')['id']}/club", json={"members": ["sam"]})
         return path
 
     def test_a_copy_they_already_have_joins_with_its_place_and_highlights(self):
@@ -371,6 +502,7 @@ class ExistingBookTests(ClubTestCase):
             self.assertEqual(after["club_id"], offer["club_id"])
             now = json.loads(self.dirs["sam"]["progress"].read_text())
             was = json.loads(saved)
+            was["books"][before["id"]]["reading"] = True
             self.assertEqual((now["books"], now["bookmarks"]), (was["books"], was["bookmarks"]))
             with zipfile.ZipFile(path) as zf:
                 self.assertEqual({n: zf.read(n) for n in zf.namelist() if not n.endswith(".opf")}, pages)
@@ -403,11 +535,11 @@ class ExistingBookTests(ClubTestCase):
             self.join()
             club_id = self.library_book("sam")["club_id"]
             self.client.post(f"/api/book/{hers['id']}/club/leave", json={})
-            self.client.post(f"/api/book/{hers['id']}/club", json={})
+            self.client.post(f"/api/book/{hers['id']}/club", json={"members": ["alex"]})
             self.assertEqual(self.library_book("sam")["club_id"], club_id)
             self.client.post(f"/api/book/{hers['id']}/delete", json={})
             self.stage("sam", title="Saga One")
-            self.assertEqual(self.import_staged("download.epub", book_club=True).status_code, 200)
+            self.assertEqual(self.import_staged("download.epub", book_club=["alex"]).status_code, 200)
             self.assertEqual(self.library_book("sam")["club_id"], club_id)
         self.assertEqual(len(list((self.club_dir / "books").iterdir())), 1)
 
@@ -415,7 +547,7 @@ class ExistingBookTests(ClubTestCase):
         rewrite_page(self.both_own())
         with self.as_member("sam"):
             [offer] = self.client.get("/api/club").get_json()["offers"]
-            self.client.post(f"/api/book/{self.library_book('sam')['id']}/club", json={})
+            self.client.post(f"/api/book/{self.library_book('sam')['id']}/club", json={"members": ["alex"]})
             self.assertNotEqual(self.library_book("sam")["club_id"], offer["club_id"])
 
     def test_leaving_before_anyone_joined_takes_the_request_back(self):
