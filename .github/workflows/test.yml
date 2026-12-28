@@ -54,4 +54,7 @@ jobs:
       - name: Audit Python dependencies
         run: |
           pip install pip-audit==2.10.1
-          pip-audit -r requirements.txt
+          # CVE-2026-137940: Pillow's ImageMath can crash on a division. HonLib
+          # doesn't use ImageMath, and no Pillow release fixes it yet. Take this
+          # out once one does.
+          pip-audit -r requirements.txt --ignore-vuln CVE-2026-137940
