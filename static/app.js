@@ -2502,10 +2502,14 @@ function applyReaderTheme() {
     h4{font-size:1.1rem!important}h5,h6{font-size:1rem!important}
     p,li,blockquote,dd{line-height:${READER_LINE_HEIGHT}!important}
     p,li,blockquote,dd{text-align:justify!important;-webkit-hyphens:auto;hyphens:auto}
-    /* Only normalize vertical spacing. Zeroing the horizontal margins strips the
-       anchor from hanging indents (margin-left + negative text-indent), pulling
-       the first line outside the column, where pagination clips it. */
-    p{margin-top:0!important;margin-bottom:1em!important}
+    /* Foliate sizes the columns. Keep publisher insets out of the prose
+       and reset hanging indents with their margins to avoid clipping. */
+    body,body :is(article,section,main,div,p){
+      margin-inline:0!important;padding-inline:0!important;text-indent:0!important
+    }
+    body p{margin:0 0 1em!important;padding:0!important}
+    body p + p{text-indent:1em!important}
+    body,body xhtml|*{word-spacing:normal!important;letter-spacing:normal!important}
     ${dark ? "" : "a{color:#0645ad}"}
     ${highlightRules(dark)}
   `);
